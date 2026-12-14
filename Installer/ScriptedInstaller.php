@@ -13,6 +13,14 @@ use Zencart\PluginSupport\ScriptedInstaller as ScriptedInstallBase;
  * from Modules > Shipping like any other shipping module, and ships
  * disabled with blank credentials.
  *
+ * Upgrade from the pre-release build whose module code was
+ * shipstation_rates (underscores break Zen Cart checkout, which
+ * splits the posted module_method choice at the first underscore):
+ * configuration keys MODULE_SHIPPING_SHIPSTATION_RATES_* are renamed
+ * to MODULE_SHIPPING_ZENXSHIPPING_* in place (values, credentials
+ * included, preserved) and MODULE_SHIPPING_INSTALLED swaps
+ * shipstation_rates.php for zenxshipping.php in position.
+ *
  * Uninstall deregisters the Tools page and removes the module's
  * configuration (credentials included), following the Zen Books
  * pattern: the zenX tables and product shipping columns/data are
@@ -69,6 +77,64 @@ class ScriptedInstaller extends ScriptedInstallBase
         }
     }
 
+    /**
+     * Rename legacy module identity (see header). Idempotent: when
+     * a new key already exists it wins and the legacy row is
+     * removed; otherwise the legacy row is renamed in place so its
+     * value, sort order and description survive untouched.
+     */
+    private function migrateLegacyModuleIdentity(): void
+    {
+        global $db;
+        $configTable = defined('TABLE_CONFIGURATION')
+            ? TABLE_CONFIGURATION
+            : $this->dbPrefix() . 'configuration';
+        $rows = $db->Execute(
+            "SELECT configuration_id, configuration_key FROM " . $configTable .
+            " WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'"
+        );
+        while (!$rows->EOF) {
+            $oldKey = (string)$rows->fields['configuration_key'];
+            $newKey = 'MODULE_SHIPPING_ZENXSHIPPING_'
+                . substr($oldKey, strlen('MODULE_SHIPPING_SHIPSTATION_RATES_'));
+            $exists = $db->Execute(
+                "SELECT configuration_id FROM " . $configTable .
+                " WHERE configuration_key = '" . $db->prepare_input($newKey) . "' LIMIT 1"
+            );
+            if ($exists->EOF) {
+                $db->Execute(
+                    "UPDATE " . $configTable .
+                    " SET configuration_key = '" . $db->prepare_input($newKey) . "'" .
+                    " WHERE configuration_id = " . (int)$rows->fields['configuration_id']
+                );
+            } else {
+                $db->Execute(
+                    "DELETE FROM " . $configTable .
+                    " WHERE configuration_id = " . (int)$rows->fields['configuration_id']
+                );
+            }
+            $rows->MoveNext();
+        }
+        $installed = $db->Execute(
+            "SELECT configuration_value FROM " . $configTable .
+            " WHERE configuration_key = 'MODULE_SHIPPING_INSTALLED' LIMIT 1"
+        );
+        if (!$installed->EOF) {
+            $list = array_filter(array_map('trim',
+                explode(';', (string)$installed->fields['configuration_value'])));
+            $list = array_map(
+                static fn($f) => $f === 'shipstation_rates.php' ? 'zenxshipping.php' : $f,
+                $list
+            );
+            $list = array_values(array_unique($list));
+            $db->Execute(
+                "UPDATE " . $configTable .
+                " SET configuration_value = '" . $db->prepare_input(implode(';', $list)) . "'" .
+                " WHERE configuration_key = 'MODULE_SHIPPING_INSTALLED'"
+            );
+        }
+    }
+
     private function registerAdminPage(): void
     {
         global $db;
@@ -85,20 +151,21 @@ class ScriptedInstaller extends ScriptedInstallBase
     private function ensureSchema(): void
     {
         $this->adoptUnprefixedTables();
-        $moduleFile = dirname(__DIR__) . '/catalog/includes/modules/shipping/shipstation_rates.php';
-        if (!class_exists('shipstation_rates')) {
+        $moduleFile = dirname(__DIR__) . '/catalog/includes/modules/shipping/zenxshipping.php';
+        if (!class_exists('zenxshipping')) {
             if (!is_file($moduleFile)) {
                 throw new RuntimeException('zenX Shipping module file not found: ' . $moduleFile);
             }
             require_once $moduleFile;
         }
-        $module = new shipstation_rates();
+        $module = new zenxshipping();
         $module->createZenxTables();
         $module->ensureShippingColumns();
     }
 
     protected function executeInstall()
     {
+        $this->migrateLegacyModuleIdentity();
         $this->ensureSchema();
         $this->registerAdminPage();
         parent::executeInstall();
@@ -107,7 +174,9 @@ class ScriptedInstaller extends ScriptedInstallBase
     protected function executeUpgrade($oldVersion)
     {
         // Idempotent: repairs partial schemas / page registration
-        // without touching merchant configuration or shipping data.
+        // and renames the legacy module identity, preserving every
+        // merchant configuration value and all shipping data.
+        $this->migrateLegacyModuleIdentity();
         $this->ensureSchema();
         $this->registerAdminPage();
         parent::executeUpgrade($oldVersion);
@@ -117,7 +186,7 @@ class ScriptedInstaller extends ScriptedInstallBase
     {
         global $db;
         // Remove menu/profile registration and module configuration
-        // (credentials and the internal terminal maps key included).
+        // (credentials and the Google Places key included).
         // The 7 zenX tables and the product shipping columns/data are
         // retained on purpose; see README/INSTRUCTIONS purge SQL.
         zen_deregister_admin_pages(['toolsJnsShipStationRates']);
@@ -137,7 +206,7 @@ class ScriptedInstaller extends ScriptedInstallBase
         if (!$installed->EOF) {
             $list = array_filter(array_map('trim',
                 explode(';', (string)$installed->fields['configuration_value'])));
-            $list = array_values(array_diff($list, ['shipstation_rates.php']));
+            $list = array_values(array_diff($list, ['zenxshipping.php', 'shipstation_rates.php']));
             $db->Execute(
                 "UPDATE " . $configTable .
                 " SET configuration_value = '" . $db->prepare_input(implode(';', $list)) . "'" .
@@ -146,7 +215,8 @@ class ScriptedInstaller extends ScriptedInstallBase
         }
         $db->Execute(
             "DELETE FROM " . $configTable .
-            " WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'"
+            " WHERE configuration_key LIKE 'MODULE_SHIPPING_ZENXSHIPPING_%'" .
+            " OR configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'"
         );
         parent::executeUninstall();
     }

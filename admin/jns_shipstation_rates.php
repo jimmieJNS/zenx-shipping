@@ -98,29 +98,30 @@ function jns_ssr_column_exists($table, $column) {
  * name. Returns true when the class is available.
  */
 function jns_ssr_load_module() {
-    if (class_exists('shipstation_rates')) {
+    if (class_exists('zenxshipping')) {
         return true;
     }
     $candidates = [
-        dirname(__DIR__) . '/catalog/includes/modules/shipping/shipstation_rates.php',
+        dirname(__DIR__) . '/catalog/includes/modules/shipping/zenxshipping.php',
     ];
     if (defined('DIR_FS_CATALOG')) {
-        $candidates[] = DIR_FS_CATALOG
-            . 'zc_plugins/JnsShipStationRates/v1.0.0/catalog/includes/modules/shipping/shipstation_rates.php';
+        // Any installed version folder, newest last glob order is
+        // not relied on: the relative path above (this plugin's own
+        // folder, whatever version it is) is tried first.
         foreach ((array)glob(DIR_FS_CATALOG
-            . 'zc_plugins/*/v*/catalog/includes/modules/shipping/shipstation_rates.php') as $found) {
+            . 'zc_plugins/*/v*/catalog/includes/modules/shipping/zenxshipping.php') as $found) {
             $candidates[] = $found;
         }
     }
     foreach ($candidates as $file) {
         if (is_file($file)) {
             require_once $file;
-            if (class_exists('shipstation_rates')) {
+            if (class_exists('zenxshipping')) {
                 return true;
             }
         }
     }
-    return class_exists('shipstation_rates');
+    return class_exists('zenxshipping');
 }
 /** Scalar POST value or default (arrays/objects become default). */
 function jns_ssr_post($key, $default = '') {
@@ -191,14 +192,14 @@ function jns_ssr_normalize_map(array $map) {
     return $out;
 }
 function jns_ssr_cfg($suffix, $default = '') {
-    $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
+    $key = 'MODULE_SHIPPING_ZENXSHIPPING_' . $suffix;
     return defined($key) ? trim((string)constant($key)) : $default;
 }
 
 /** Read a module setting straight from the DB (always current). */
 function jns_ssr_db_cfg($suffix) {
     global $db;
-    $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
+    $key = 'MODULE_SHIPPING_ZENXSHIPPING_' . $suffix;
     try {
         $row = $db->Execute("SELECT configuration_value FROM " . TABLE_CONFIGURATION .
             " WHERE configuration_key = '" . $db->prepare_input($key) . "' LIMIT 1");
@@ -214,7 +215,7 @@ function jns_ssr_map($suffix) {
 function jns_ssr_save_map($suffix, array $map) {
     global $db;
     $map = jns_ssr_normalize_map($map);
-    $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
+    $key = 'MODULE_SHIPPING_ZENXSHIPPING_' . $suffix;
     $value = $map === [] ? '' : json_encode($map, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if (jns_ssr_db_cfg($suffix) === null) {
         $db->Execute("INSERT INTO " . TABLE_CONFIGURATION .
@@ -241,7 +242,7 @@ function jns_ssr_clean($v, $max = 120) {
     return substr(trim(preg_replace('/\s+/', ' ', jns_ssr_decode($v))), 0, $max);
 }
 
-$installed = defined('MODULE_SHIPPING_SHIPSTATION_RATES_STATUS');
+$installed = defined('MODULE_SHIPPING_ZENXSHIPPING_STATUS');
 $enabled = jns_ssr_cfg('STATUS') === 'True';
 $demo = jns_ssr_cfg('DEMO_MODE', 'False') === 'True';
 $hasCreds = jns_ssr_cfg('V2_API_KEY') !== '' || (jns_ssr_cfg('API_KEY') !== '' && jns_ssr_cfg('API_SECRET') !== '');
@@ -358,10 +359,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             jns_ssr_load_module();
             $esc = static fn($v) => jns_ssr_esc($v);
             if ($action === 'migrate') {
-                if (!class_exists('shipstation_rates')) {
+                if (!class_exists('zenxshipping')) {
                     $fail('Shipping module file not found.');
                 }
-                $module = new shipstation_rates();
+                $module = new zenxshipping();
                 $counts = $module->migrateLegacyData();
                 if (empty($counts['legacy_found'])) {
                     $messageStack->add_session('No existing configured shipping data found to migrate. zenX Shipping tables are ready for manual entry below.', 'warning');
@@ -511,8 +512,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     // Load the shipping module class from the plugin (catalog side).
     jns_ssr_load_module();
-    if (class_exists('shipstation_rates') && $zip !== '') {
-        $module = new shipstation_rates();
+    if (class_exists('zenxshipping') && $zip !== '') {
+        $module = new zenxshipping();
         $dest = [
             'postcode' => $zip,
             'city' => trim(jns_ssr_clean(jns_ssr_post('city'), 60)),
@@ -578,7 +579,7 @@ unset($_SESSION['jns_ssr_form']);
 
 // Load the shipping module class (catalog side) for address/origin lookups.
 jns_ssr_load_module();
-$ssrModule = ($installed && class_exists('shipstation_rates')) ? new shipstation_rates() : null;
+$ssrModule = ($installed && class_exists('zenxshipping')) ? new zenxshipping() : null;
 
 // Every enabled vendor pickup warehouse.
 $warehouses = [];
@@ -1293,7 +1294,7 @@ carrier codes in the module settings match.</p>
 <li>Confirm a freight provider is connected in ShipStation (freight quotes need one).</li>
 <li>Vendor ship-from origins and vendor pickup addresses are managed with the Add/Edit buttons above — no text blobs to type. Carrier/service choices are controlled by Carrier Rules, SERVICES and DEFAULT_SERVICES.</li>
 <li>Delivery dates show (Delivery By: date) plus the red warehouse processing delay line. Processing days are edited in the Processing days manager above.</li>
-<li>Freight quotes show the zenX-style delivery-location dropdown (Commercial Business / Commercial with Dock / Residential / Construction Site / Terminal Pickup, plus Inside Delivery on residential); the pick carries from cart estimate to checkout and rates liftgate/residential/construction/hold-at-terminal accordingly. Terminal Pickup also shows the carrier terminal street address + phone (Google Places lookup near the customer; looked up automatically, no key or ID to enter).</li>
+<li>Freight quotes show the zenX-style delivery-location dropdown (Commercial Business / Commercial with Dock / Residential / Construction Site / Terminal Pickup, plus Inside Delivery on residential); the pick carries from cart estimate to checkout and rates liftgate/residential/construction/hold-at-terminal accordingly. Terminal Pickup also shows the carrier terminal street address + phone when a Google Places API Key is entered in the module settings (Google Places lookup near the customer ZIP; blank key = no lookup).</li>
 <li>Vendor local pickup: free pickup at the vendor warehouse shows when the customer ZIP is in that warehouse's pickup region for the product's Shipping tag. Disabled pickup methods stay hidden. $0 Store Pickup is built into zenX Shipping (Store Pickup settings on the module); local delivery is not pickup.</li>
 <li>Quote only — labels and freight booking still happen in ShipStation.</li>
 </ul>

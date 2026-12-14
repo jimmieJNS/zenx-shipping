@@ -10,7 +10,11 @@
 
 ## Install
 
-1. Install the plugin (Admin > Modules > Plugin Manager). The
+1. Upload the plugin folder so it sits at
+   `zc_plugins/JnsShipStationRates/v1.0.0/` in your Zen Cart root
+   (the zip already contains that layout — unzip it into
+   `zc_plugins/`), then install the plugin
+   (Admin > Modules > Plugin Manager). The
    installer creates the zenX Shipping tables (with your
    `DB_PREFIX`), adds the optional product shipping columns when
    missing, and registers **Tools > zenX Shipping**.
@@ -78,16 +82,18 @@ no JSON or text blobs for normal editing:
   Commercial with Dock, Residential / Home (+ optional Inside
   Delivery), Construction Site, Terminal Pickup. The pick is
   remembered cart → checkout and re-rates accessorials. Terminal
-  Pickup shows the carrier terminal address + phone. The dropdown
+  Pickup shows the carrier terminal address + phone when a
+  Google Places API Key is entered in settings. The dropdown
   hides when pickup is the only option.
 - Optional store rules (module settings): flooring carton rule
   (3 cartons or less = call for shipping, over 3 = freight only;
   store/vendor pickup can still satisfy it), free shipping over a
   threshold for eligible items (never-free flag and longest-side
   limit stop it), markup percent, handling fee.
-- Delivery dates: bold carrier/freight service, package/pallet
-  summary, grey "(Delivery By: Weekday, Month D, YYYY)" and a red
-  processing-delay line. Cheapest method shows first; the rest hide
+- Delivery dates: plain-text method titles with carrier/freight
+  service, package/pallet summary, "(Delivery By: Weekday, Month
+  D, YYYY)" and a processing-delay note (no HTML in titles, so
+  order emails/admin stay clean). Cheapest method shows first; the rest hide
   behind "Show N more shipping options" in the cart estimator and
   checkout.
 - Quote only — zenX Shipping never buys a label or books freight.
@@ -102,6 +108,31 @@ vendor pickup postcode, and a mixed cart. Then turn Demo Mode off
 and enable. Never leave demo mode on in a live store.
 
 GPL-2.0. ShipStation is a trademark of its owner; not affiliated.
+
+## US destinations only + outbound lookups (disclosure)
+
+Quoting is for **US destinations only** (5-digit ZIP codes).
+Besides ShipStation (the plugin's purpose), two optional outbound
+lookups can happen, and neither reports store data to the plugin
+author:
+
+1. **ZIP-to-city (api.zippopotam.us)** — when the cart estimator
+   has a ZIP but no city, the ZIP is sent to `api.zippopotam.us`
+   to resolve city/state so USPS/freight can quote. Setting
+   **ZIP-to-City Lookup** (on by default) turns this off; zip-only
+   estimates may then return no USPS/freight rates. Demo Mode makes
+   no such call.
+2. **Google Places (Terminal Pickup)** — only when you enter a
+   **Google Places API Key** in the module settings, a
+   carrier-terminal search near the customer ZIP is sent to Google
+   Places to show the terminal address + phone. Blank key = no
+   Google call and no terminal address shown.
+
+Method titles are **plain text** (service, package summary,
+Delivery By date, processing note) with no HTML/style, because
+Zen Cart stores the chosen title with the order and shows it in
+emails and admin. The module code is `zenxshipping` and method
+ids contain no underscores, as stock Zen Cart checkout requires.
 
 ## Vanilla stores, DB_PREFIX and product columns
 
@@ -132,8 +163,8 @@ tables and product shipping data.
    settings, credentials included).
 2. Modules > Plugin Manager: uninstall **zenX Shipping** (removes
    the Tools page/profile registration, the installed-modules list
-   entry, and any remaining `MODULE_SHIPPING_SHIPSTATION_RATES_*`
-   configuration, including the internal terminal maps key).
+   entry, and any remaining `MODULE_SHIPPING_ZENXSHIPPING_*`
+   configuration, including the Google Places key).
 
 Uninstall intentionally **keeps** the seven `zenx_shipping_*`
 tables (with your `DB_PREFIX`) and the product shipping
@@ -155,7 +186,8 @@ DROP TABLE IF EXISTS
  PREFIX_zenx_shipping_origins, PREFIX_zenx_shipping_processing,
  PREFIX_zenx_shipping_boxes;
 DELETE FROM PREFIX_configuration
- WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
+ WHERE configuration_key LIKE 'MODULE_SHIPPING_ZENXSHIPPING_%'
+    OR configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
 DELETE FROM PREFIX_admin_pages_to_profiles
  WHERE page_key = 'toolsJnsShipStationRates';
 ```

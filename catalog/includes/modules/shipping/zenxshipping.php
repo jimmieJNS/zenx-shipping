@@ -70,13 +70,26 @@
  *    also satisfies the flooring rule: 3 cartons or less can still
  *    be picked up at the store / vendor warehouse when the postcode
  *    is in its pickup region.
- *  - DELIVERY DATE styling in zenX style: bold service,
- *    package summary, grey "(Delivery By: Weekday, Month D, YYYY)"
- *    (transit days + processing days, weekends skipped) and a red
- *    "* Includes N-day warehouse processing delay" line. Processing
- *    days come from PROCESSING_DAYS_MAP (per Shipping tag/vendor),
- *    else the configured shipping method's shipping-days-delay, else
- *    the PROCESSING_DAYS setting (blank = 1).
+ *  - DELIVERY DATE in the method title: service, package summary,
+ *    "(Delivery By: Weekday, Month D, YYYY)" (transit days +
+ *    processing days, weekends skipped) and an "* Includes N-day
+ *    warehouse processing delay" note. Processing days come from
+ *    PROCESSING_DAYS_MAP (per Shipping tag/vendor), else the
+ *    configured shipping method's shipping-days-delay, else the
+ *    PROCESSING_DAYS setting (blank = 1). Method titles are plain
+ *    text (no HTML/style), because Zen Cart stores the chosen title
+ *    with the order and shows it in emails and admin.
+ *
+ * US ONLY: quoting is for US destinations (5-digit ZIP). Two
+ * optional outbound lookups besides ShipStation, both disclosed in
+ * README/INSTRUCTIONS: (1) when the cart estimator has a ZIP but no
+ * city, the ZIP is sent to api.zippopotam.us to resolve city/state
+ * (ZIP_CITY_LOOKUP setting, on by default, can be turned off);
+ * (2) Terminal Pickup freight lookups send a carrier-terminal
+ * search near the customer ZIP to Google Places, only when a
+ * Google Places API Key is entered in settings (blank = no lookup,
+ * no terminal address shown). Neither reports store data to the
+ * plugin author.
  *
  * Classic API (ssapi.shipstation.com/shipments/getrates, key+secret)
  * remains as a fallback when API_VERSION = classic (parcel only,
@@ -90,7 +103,7 @@
  * affiliated with or endorsed by ShipStation.
  */
 
-class shipstation_rates extends base
+class zenxshipping extends base
 {
     public $code;
     public $title;
@@ -115,16 +128,16 @@ class shipstation_rates extends base
 
     public function __construct()
     {
-        $this->code = 'shipstation_rates';
-        $this->title = defined('MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_TITLE')
-            ? MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_TITLE : 'zenX Shipping';
+        $this->code = 'zenxshipping';
+        $this->title = defined('MODULE_SHIPPING_ZENXSHIPPING_TEXT_TITLE')
+            ? MODULE_SHIPPING_ZENXSHIPPING_TEXT_TITLE : 'zenX Shipping';
         if ($this->cfg('DEMO_MODE', 'False') === 'True') {
             $this->title .= ' (Demo)';
         }
-        $this->description = defined('MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_DESCRIPTION')
-            ? MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_DESCRIPTION : '';
-        $this->sort_order = defined('MODULE_SHIPPING_SHIPSTATION_RATES_SORT_ORDER')
-            ? MODULE_SHIPPING_SHIPSTATION_RATES_SORT_ORDER : null;
+        $this->description = defined('MODULE_SHIPPING_ZENXSHIPPING_TEXT_DESCRIPTION')
+            ? MODULE_SHIPPING_ZENXSHIPPING_TEXT_DESCRIPTION : '';
+        $this->sort_order = defined('MODULE_SHIPPING_ZENXSHIPPING_SORT_ORDER')
+            ? MODULE_SHIPPING_ZENXSHIPPING_SORT_ORDER : null;
         if ($this->sort_order === null) {
             return;
         }
@@ -144,7 +157,7 @@ class shipstation_rates extends base
 
     private function cfg(string $suffix, string $default = ''): string
     {
-        $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
+        $key = 'MODULE_SHIPPING_ZENXSHIPPING_' . $suffix;
         if (defined($key)) {
             return trim((string)constant($key));
         }
@@ -154,7 +167,7 @@ class shipstation_rates extends base
             'USE_VENDOR_ORIGINS' => 'USE_ADVSHIPPER_ORIGINS',
         ];
         if (isset($aliases[$suffix])) {
-            $old = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $aliases[$suffix];
+            $old = 'MODULE_SHIPPING_ZENXSHIPPING_' . $aliases[$suffix];
             if (defined($old)) {
                 return trim((string)constant($old));
             }
@@ -456,7 +469,7 @@ class shipstation_rates extends base
         $dir = defined('DIR_FS_LOGS') ? DIR_FS_LOGS : sys_get_temp_dir();
         $body = is_string($data) ? $data : json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
         @file_put_contents(
-            $dir . '/shipstation_rates_debug.log',
+            $dir . '/zenxshipping_debug.log',
             '[' . date('Y-m-d H:i:s') . '] ' . $title . "\n" . $body . "\n\n",
             FILE_APPEND | LOCK_EX
         );
@@ -1754,7 +1767,8 @@ class shipstation_rates extends base
      */
     public function ensureDestCity(array $dest): array
     {
-        if (trim((string)($dest['city'] ?? '')) !== '' || $this->cfgBool('DEMO_MODE')) {
+        if (trim((string)($dest['city'] ?? '')) !== '' || $this->cfgBool('DEMO_MODE')
+            || !$this->cfgBool('ZIP_CITY_LOOKUP', true)) {
             return $dest;
         }
         $zip = substr(preg_replace('/[^0-9]/', '', (string)($dest['postcode'] ?? '')), 0, 5);
@@ -1961,17 +1975,16 @@ class shipstation_rates extends base
     /* ---------------- terminal pickup address + phone ---------------- */
 
     /**
-     * Google Places key for terminal lookup, held in zenX-owned
-     * config storage. No admin field — nothing for the store owner
-     * to fill in. Never logged or shown.
+     * Google Places key for terminal lookup, from the module
+     * settings (Google Places API Key). Blank = terminal lookup is
+     * off and no call is made to Google. Never logged.
      */
     private function placesApiKey(): string
     {
         if ($this->_placesKey !== null) {
             return $this->_placesKey;
         }
-        // Migrated into zenX-owned config storage; never shown in
-        // settings or reports, and there is no admin field for it.
+        // Settings field; a migrated key lands in the same setting.
         $this->_placesKey = $this->cfg('MAPS_KEY');
         return $this->_placesKey;
     }
@@ -2637,45 +2650,58 @@ class shipstation_rates extends base
     }
 
     /**
-     * Method title styled in zenX style: bold service,
-     * package summary, grey (Delivery By: ...), red processing line.
-     * Wrapped so checkout totals/order history hide the detail block
-     * (same jns-carrier-extra-title trick the estimator uses).
+     * Checkout-safe method id. Zen Cart checkout splits the posted
+     * "module_method" choice at the first underscore, so neither
+     * the module code (zenxshipping) nor any method id may contain
+     * an underscore. Internal ShipStation service codes keep their
+     * underscores; only the id handed to checkout is flattened.
+     */
+    public static function methodId(string $code): string
+    {
+        $id = strtolower(preg_replace('/[^a-z0-9]+/i', '', $code));
+        return $id !== '' ? $id : 'rate';
+    }
+
+    /** Plain-text fragment: tags stripped, entities decoded, spaced. */
+    private function plainText(string $s): string
+    {
+        return trim(preg_replace('/\s+/', ' ', strip_tags($this->decodeEntities($s))));
+    }
+
+    /**
+     * Method title as plain text: service, package summary,
+     * pickup/terminal address, (Delivery By: ...) and the
+     * processing-delay note, separated by " | ". No HTML or style:
+     * Zen Cart stores the chosen title with the order and shows it
+     * in confirmation emails and on the admin order page.
      */
     public function styledTitle(array $group, string $code, array $rate, string $name, bool $suppressTerminal = false): string
     {
-        $esc = static fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
-        $title = "<strong style='font-size:13px; color:#2c3e50;'>" . $esc($name) . '</strong>';
+        $parts = [$this->plainText($name)];
         if ($code === 'free_shipping') {
             // Only ever rendered inside the FREE Shipping method
             // itself, so it cannot promise free shipping the quote
             // did not actually offer.
-            $title .= "<br /><span style='font-size:12px; color:#146c43; font-weight:700;'>"
-                . 'One or more items in your cart qualify for FREE shipping.</span>';
+            $parts[] = 'One or more items in your cart qualify for FREE shipping.';
         }
         // Freight cartons ride on pallet(s): show "1 Pallet: 48x40xH",
         // never the carton count as packages. Parcel shows packages.
         $summary = $this->shipmentSummary($group, $code);
         if ($summary !== '') {
-            $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>📦 "
-                . $esc($summary) . '</span>';
+            $parts[] = '📦 ' . $this->plainText($summary);
         }
         if (!empty($rate['pickup'])) {
             if (!empty($rate['pickup_address'])) {
-                $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>📍 "
-                    . $esc($rate['pickup_address']) . '</span>';
+                $parts[] = '📍 ' . $this->plainText((string)$rate['pickup_address']);
             }
             if (!empty($rate['note'])) {
-                $title .= "<br /><span style='font-size:12px; color:#c0392b; font-weight:bold;'>"
-                    . $esc($rate['note']) . '</span>';
+                $parts[] = $this->plainText((string)$rate['note']);
             }
             if ($this->cfgBool('SHOW_DELIVERY_DATE', true)) {
                 [$readyDate, $processing] = $this->pickupReadyBy($group);
-                $title .= "<br /><span style='font-size:12px; font-weight:normal; color:#7f8c8d;'>(Ready for Pickup By: "
-                    . $esc($readyDate) . ')</span>';
+                $parts[] = '(Ready for Pickup By: ' . $readyDate . ')';
                 if ($processing > 0) {
-                    $title .= "<br /><span style='color:#c0392b; font-size:11px; font-weight:bold; display:block; margin-top:3px; margin-left:10px;'>* Includes "
-                        . $processing . '-day warehouse processing delay</span>';
+                    $parts[] = '* Includes ' . $processing . '-day warehouse processing delay';
                 }
             }
         }
@@ -2684,35 +2710,28 @@ class shipstation_rates extends base
             // Pickup — the dropdown already says it.
             if ((int)$rate['freight_location'] !== 4) {
                 [$locTitle, $locDesc] = self::freightLocations()[(int)$rate['freight_location']];
-                $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>"
-                    . $esc($locTitle . ' — ' . $locDesc
-                        . (!empty($rate['freight_inside']) ? ' + Inside Delivery' : '')) . '</span>';
+                $parts[] = $locTitle . ' — ' . $locDesc
+                    . (!empty($rate['freight_inside']) ? ' + Inside Delivery' : '');
             }
             // The cheapest freight carrier's terminal moves up into
             // the delivery-location box (suppressTerminal); other
             // carriers keep theirs here under their method.
             if (!$suppressTerminal && (int)$rate['freight_location'] === 4 && !empty($rate['terminal_address'])) {
-                $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>📍 "
-                    . $esc($rate['terminal_address']) . '</span>';
+                $parts[] = '📍 ' . $this->plainText((string)$rate['terminal_address']);
                 if (!empty($rate['terminal_phone'])) {
-                    $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>☎ Phone: "
-                        . $esc($rate['terminal_phone']) . '</span>';
+                    $parts[] = '☎ Phone: ' . $this->plainText((string)$rate['terminal_phone']);
                 }
-                $title .= "<br /><span style='font-size:11px; color:#c0392b; font-weight:normal;'>* Bring photo ID and your order confirmation for terminal pickup.</span>";
+                $parts[] = '* Bring photo ID and your order confirmation for terminal pickup.';
             }
         }
         if (empty($rate['pickup']) && $this->cfgBool('SHOW_DELIVERY_DATE', true)) {
             [$date, $processing] = $this->deliveryBy($group, $code, $rate);
-            $title .= "<br /><span style='font-size:12px; font-weight:normal; color:#7f8c8d;'>(Delivery By: "
-                . $esc($date) . ')</span>';
+            $parts[] = '(Delivery By: ' . $date . ')';
             if ($processing > 0) {
-                $title .= "<br /><span style='color:#c0392b; font-size:11px; font-weight:bold; display:block; margin-top:3px; margin-left:10px;'>* Includes "
-                    . $processing . '-day warehouse processing delay</span>';
+                $parts[] = '* Includes ' . $processing . '-day warehouse processing delay';
             }
         }
-        $title .= '<div style="display:block; clear:both; content:\'\'; height:15px;"></div>';
-        return '<div class="jns-carrier-extra-title jns-ssr-method">' . $title . '</div>'
-            . '<style>#cartOrderTotals .jns-carrier-extra-title, .lineTitle.larger.forward .jns-carrier-extra-title{display:none !important;}</style>';
+        return implode(' | ', array_filter($parts, static fn($v) => $v !== ''));
     }
 
     /* ---------------- quote ---------------- */
@@ -2731,7 +2750,7 @@ class shipstation_rates extends base
         }
         $destZip = substr(preg_replace('/[^0-9]/', '', $destZip), 0, 5);
         if ($destZip === '') {
-            $this->quotes['error'] = MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_ERROR;
+            $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
             return $this->quotes;
         }
         $destState = '';
@@ -2766,7 +2785,7 @@ class shipstation_rates extends base
         $built = $this->buildShipments();
         $groups = $built['groups'];
         if ($groups === []) {
-            $this->quotes['error'] = MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_ERROR;
+            $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
             return $this->quotes;
         }
         // Flooring rule: 3 cartons or less cannot be quoted online
@@ -2828,7 +2847,7 @@ class shipstation_rates extends base
                         continue;
                     }
                     $this->debugLog('No carrier allowed by carrier rules', $g['label'] . ' ' . ($rules['source'] ?? ''));
-                    $this->quotes['error'] = MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_ERROR;
+                    $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
                     return $this->quotes;
                 }
                 if ($g['type'] === 'parcel' && $parcelCarriers === [] && $freightAllowed) {
@@ -2846,7 +2865,7 @@ class shipstation_rates extends base
             if ($rates === null || $rates === []) {
                 if ($pickupRates === []) {
                     $this->debugLog('No rates for group', $g['label'] . ' ' . $g['type'] . ' from ' . $g['origin']['label']);
-                    $this->quotes['error'] = MODULE_SHIPPING_SHIPSTATION_RATES_TEXT_ERROR;
+                    $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
                     return $this->quotes;
                 }
                 $rates = [];
@@ -2899,7 +2918,7 @@ class shipstation_rates extends base
                     $name .= ' — ships from ' . $g['label'] . ' (' . $g['origin']['label'] . ')';
                 }
                 $this->quotes['methods'][] = [
-                    'id' => $code,
+                    'id' => self::methodId((string)$code),
                     'title' => $this->styledTitle($g, (string)$code, $rate, $name,
                         $pickerTerminalCode !== null && (string)$code === $pickerTerminalCode),
                     'cost' => $applyMarkup($g, (float)$rate['cost']),
@@ -2933,7 +2952,6 @@ class shipstation_rates extends base
                         ? $this->pickupReadyBy($r['group'])
                         : $this->deliveryBy($r['group'], (string)$pick[0], $pick[1]);
                     $etaLabel = !empty($pick[1]['pickup']) ? 'Ready for Pickup By: ' : 'Delivery By: ';
-                    $esc = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
                     $legSummary = $this->shipmentSummary($r['group'], (string)$pick[0]);
                     if (!empty($pick[1]['pickup_address'])) {
                         $legSummary = trim($legSummary . ' 📍 ' . $pick[1]['pickup_address']);
@@ -2964,37 +2982,29 @@ class shipstation_rates extends base
                             }
                         }
                     }
-                    $leg = "<br /><span style='font-size:12px; color:#2c3e50;'>"
-                        . $esc($r['group']['label'] . ': ' . $pick[1]['name']) . '</span>'
-                        . ((string)$pick[0] === 'free_shipping'
-                            ? "<br /><span style='font-size:12px; color:#146c43; font-weight:700;'>"
-                                . 'One or more items in your cart qualify for FREE shipping.</span>'
-                            : '')
-                        . ($legSummary !== ''
-                            ? "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>📦 "
-                                . $esc($legSummary) . '</span>'
-                            : '')
-                        . ($etaDate !== ''
-                            ? "<br /><span style='font-size:12px; font-weight:normal; color:#7f8c8d;'>("
-                                . $etaLabel . $esc($etaDate) . ')</span>'
-                            : '');
-                    if ($processing > 0) {
-                        $leg .= "<br /><span style='color:#c0392b; font-size:11px; font-weight:bold; display:block; margin-top:3px; margin-left:10px;'>* Includes "
-                            . $processing . '-day warehouse processing delay</span>';
+                    $legParts = [$r['group']['label'] . ': ' . $pick[1]['name']];
+                    if ((string)$pick[0] === 'free_shipping') {
+                        $legParts[] = 'One or more items in your cart qualify for FREE shipping.';
                     }
+                    if ($legSummary !== '') {
+                        $legParts[] = '📦 ' . $legSummary;
+                    }
+                    if ($etaDate !== '') {
+                        $legParts[] = '(' . trim($etaLabel) . ' ' . $etaDate . ')';
+                    }
+                    if ($processing > 0) {
+                        $legParts[] = '* Includes ' . $processing . '-day warehouse processing delay';
+                    }
+                    $leg = $this->plainText(implode(' | ', $legParts));
                     $names[] = $leg;
                 }
                 $combos[$mode] = ['total' => round($total, 2), 'names' => $names, 'freight' => $comboFreight];
             }
-            $comboTitle = static function (string $heading, array $legs): string {
-                return '<div class="jns-carrier-extra-title jns-ssr-method">'
-                    . "<strong style='font-size:13px; color:#2c3e50;'>" . $heading . '</strong>'
-                    . implode('', $legs)
-                    . '<div style="display:block; clear:both; content:\'\'; height:15px;"></div></div>'
-                    . '<style>#cartOrderTotals .jns-carrier-extra-title, .lineTitle.larger.forward .jns-carrier-extra-title{display:none !important;}</style>';
+            $comboTitle = function (string $heading, array $legs): string {
+                return $this->plainText($heading . ' | ' . implode(' ; ', $legs));
             };
             $this->quotes['methods'][] = [
-                'id' => 'combined_cheapest',
+                'id' => self::methodId('combined_cheapest'),
                 'title' => $comboTitle('Shipping (' . count($rated) . ' shipments)', $combos['cheapest']['names']),
                 'cost' => $combos['cheapest']['total'],
             ];
@@ -3002,10 +3012,24 @@ class shipstation_rates extends base
             if (abs($combos['ground']['total'] - $combos['cheapest']['total']) > 0.005) {
                 $hasFreightMethod = $hasFreightMethod || !empty($combos['ground']['freight']);
                 $this->quotes['methods'][] = [
-                    'id' => 'combined_ground',
+                    'id' => self::methodId('combined_ground'),
                     'title' => $comboTitle('Ground / Freight (' . count($rated) . ' shipments)', $combos['ground']['names']),
                     'cost' => $combos['ground']['total'],
                 ];
+            }
+        }
+
+        // Core re-quotes a single chosen method as quote($method):
+        // return only that method (legacy underscore ids from older
+        // sessions are flattened the same way before comparing).
+        if ((string)$method !== '') {
+            $want = self::methodId((string)$method);
+            $this->quotes['methods'] = array_values(array_filter(
+                $this->quotes['methods'],
+                static fn($m) => ($m['id'] ?? '') === $want
+            ));
+            if ($this->quotes['methods'] === []) {
+                $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
             }
         }
 
@@ -3031,7 +3055,7 @@ class shipstation_rates extends base
         global $db;
         if (!isset($this->_check)) {
             $row = $db->Execute("SELECT configuration_value FROM " . TABLE_CONFIGURATION .
-                " WHERE configuration_key = 'MODULE_SHIPPING_SHIPSTATION_RATES_STATUS'");
+                " WHERE configuration_key = 'MODULE_SHIPPING_ZENXSHIPPING_STATUS'");
             $this->_check = $row->RecordCount();
         }
         return $this->_check;
@@ -3343,17 +3367,17 @@ class shipstation_rates extends base
             if (!$row->EOF && trim((string)$row->fields['k']) !== '') {
                 $key = trim((string)$row->fields['k']);
                 $exists = $db->Execute("SELECT configuration_id FROM " . TABLE_CONFIGURATION
-                    . " WHERE configuration_key = 'MODULE_SHIPPING_SHIPSTATION_RATES_MAPS_KEY' LIMIT 1");
+                    . " WHERE configuration_key = 'MODULE_SHIPPING_ZENXSHIPPING_MAPS_KEY' LIMIT 1");
                 if ($exists->EOF) {
                     $db->Execute("INSERT INTO " . TABLE_CONFIGURATION
                         . " (configuration_title, configuration_key, configuration_value, configuration_description,"
                         . " configuration_group_id, sort_order, date_added) VALUES ('Terminal Maps Key (internal)',"
-                        . " 'MODULE_SHIPPING_SHIPSTATION_RATES_MAPS_KEY', '" . $esc($key) . "',"
+                        . " 'MODULE_SHIPPING_ZENXSHIPPING_MAPS_KEY', '" . $esc($key) . "',"
                         . " 'Internal key for terminal address lookup. Managed by migration; no admin field.',"
                         . " '6', '999', now())");
                 } else {
                     $db->Execute("UPDATE " . TABLE_CONFIGURATION . " SET configuration_value = '" . $esc($key) . "'"
-                        . " WHERE configuration_key = 'MODULE_SHIPPING_SHIPSTATION_RATES_MAPS_KEY'");
+                        . " WHERE configuration_key = 'MODULE_SHIPPING_ZENXSHIPPING_MAPS_KEY'");
                 }
                 $counts['maps_key'] = 1;
             }
@@ -3626,7 +3650,12 @@ class shipstation_rates extends base
                 'Show the zenX-style delivery-location dropdown on freight quotes: Commercial Business (no dock), Commercial with Dock, Residential / Home, Construction Site, Terminal Pickup (hold at carrier terminal), plus optional Inside Delivery on residential. The pick is remembered from cart estimate through checkout.',
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['SHOW_TERMINAL_ADDRESS', 'Show Terminal Pickup Address + Phone', 'True',
-                'On Terminal Pickup, show the cheapest freight carrier terminal street address and phone inside the delivery-location box under the dropdown (other carriers under their method), looked up near the customer automatically — no key or ID to enter.',
+                'On Terminal Pickup, show the cheapest freight carrier terminal street address and phone inside the delivery-location box under the dropdown (other carriers under their method). The terminal is looked up near the customer ZIP through Google Places and needs the Google Places API Key below; blank key = no lookup and no terminal address.',
+                "zen_cfg_select_option(array('True', 'False'), "],
+            ['MAPS_KEY', 'Google Places API Key (optional)', '',
+                'Optional. Used only for Terminal Pickup freight: a carrier-terminal search near the customer ZIP is sent to Google Places to show the terminal address + phone. Leave blank to make no Google call (terminal address simply is not shown). Keep it private.', ''],
+            ['ZIP_CITY_LOOKUP', 'ZIP-to-City Lookup (zippopotam.us)', 'True',
+                'When the cart estimator has a ZIP but no city, send the ZIP to api.zippopotam.us to resolve city/state so USPS/freight can quote. Turn off to make no such call (zip-only estimates may then return no USPS/freight rates). Quoting is US destinations only either way.',
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['PICKUP_ADDRESSES', 'Vendor Pickup Addresses', '',
                 'Street address shown under a vendor pickup method. Add and edit these with the buttons in Tools > zenX Shipping > Vendor pickup addresses — no text to type here. Warehouses without a saved address use the address already on file for that vendor, if any.',
@@ -3685,7 +3714,7 @@ class shipstation_rates extends base
             ['ZONE', 'Shipping Zone', '0', 'If a zone is selected, only enable this method for that zone.',
                 'zen_cfg_pull_down_zone_classes('],
             ['DEBUG', 'Debug Logging', 'False',
-                'Log API responses to logs/shipstation_rates_debug.log. Credentials are never logged.',
+                'Log API responses to logs/zenxshipping_debug.log. Credentials are never logged.',
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['SORT_ORDER', 'Sort Order', '0', 'Sort order of display.', ''],
         ];
@@ -3698,7 +3727,7 @@ class shipstation_rates extends base
         $this->ensureShippingColumns();
         $sort = 0;
         foreach ($this->settings() as [$suffix, $title, $default, $description, $setFunction]) {
-            $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
+            $key = 'MODULE_SHIPPING_ZENXSHIPPING_' . $suffix;
             $exists = $db->Execute("SELECT configuration_id FROM " . TABLE_CONFIGURATION .
                 " WHERE configuration_key = '" . $key . "' LIMIT 1");
             if (!$exists->EOF) {
@@ -3733,7 +3762,7 @@ class shipstation_rates extends base
         if (!$installed->EOF) {
             $list = array_filter(array_map('trim',
                 explode(';', (string)$installed->fields['configuration_value'])));
-            $list = array_values(array_diff($list, ['shipstation_rates.php']));
+            $list = array_values(array_diff($list, ['zenxshipping.php', 'shipstation_rates.php']));
             $db->Execute(
                 "UPDATE " . TABLE_CONFIGURATION .
                 " SET configuration_value = '" . $this->esc(implode(';', $list)) . "'" .
@@ -3741,14 +3770,15 @@ class shipstation_rates extends base
             );
         }
         $db->Execute("DELETE FROM " . TABLE_CONFIGURATION .
-            " WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'");
+            " WHERE configuration_key LIKE 'MODULE_SHIPPING_ZENXSHIPPING_%'" .
+            " OR configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'");
     }
 
     public function keys(): array
     {
         $keys = [];
         foreach ($this->settings() as $setting) {
-            $keys[] = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $setting[0];
+            $keys[] = 'MODULE_SHIPPING_ZENXSHIPPING_' . $setting[0];
         }
         return $keys;
     }

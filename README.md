@@ -68,7 +68,11 @@ installs without existing data start empty and use Default Services.
 ## Install
 
 1. Back up the store database first.
-2. Install the plugin (Admin > Modules > Plugin Manager). The
+2. Upload the plugin folder so it sits at
+   `zc_plugins/JnsShipStationRates/v1.0.0/` in your Zen Cart root
+   (the zip already contains that `JnsShipStationRates/v1.0.0/`
+   layout — unzip it into `zc_plugins/`), then install the plugin
+   (Admin > Modules > Plugin Manager). The
    installer registers **Tools > zenX Shipping**, creates the seven
    zenX tables with your store's `DB_PREFIX` (for example
    `zen_zenx_shipping_methods` when the prefix is `zen_`), and adds
@@ -106,6 +110,31 @@ settings, or leave them blank to match categories named "Flooring"
 and "Moldings". Turn the rule off if you do not sell flooring by the
 carton.
 
+## US destinations only + outbound lookups (disclosure)
+
+Quoting is for **US destinations only** (5-digit ZIP codes).
+Besides ShipStation (the plugin's purpose), two optional outbound
+lookups can happen, and neither reports store data to the plugin
+author:
+
+1. **ZIP-to-city (api.zippopotam.us)** — when the cart estimator
+   has a ZIP but no city, the ZIP is sent to `api.zippopotam.us`
+   to resolve city/state so USPS/freight can quote. Setting
+   **ZIP-to-City Lookup** (on by default) turns this off; zip-only
+   estimates may then return no USPS/freight rates. Demo Mode makes
+   no such call.
+2. **Google Places (Terminal Pickup)** — only when you enter a
+   **Google Places API Key** in the module settings, a
+   carrier-terminal search near the customer ZIP is sent to Google
+   Places to show the terminal address + phone. Blank key = no
+   Google call and no terminal address shown.
+
+Method titles are **plain text** (service, package summary,
+Delivery By date, processing note) with no HTML/style, because
+Zen Cart stores the chosen title with the order and shows it in
+emails and admin. The module code is `zenxshipping` and method
+ids contain no underscores, as stock Zen Cart checkout requires.
+
 ## Upgrade / reinstall
 
 Back up first, then use Plugin Manager upgrade/install as prompted.
@@ -119,8 +148,8 @@ zenX tables and product shipping data.
 2. Modules > Plugin Manager: uninstall **zenX Shipping**. That
    deregisters the Tools page and admin-profile registration,
    removes the module from the installed-shipping-modules list, and
-   deletes any remaining `MODULE_SHIPPING_SHIPSTATION_RATES_*`
-   configuration (including the internal terminal maps key).
+   deletes any remaining `MODULE_SHIPPING_ZENXSHIPPING_*`
+   configuration (including the Google Places key).
 
 By design, uninstall **keeps merchant shipping data** so an
 accidental uninstall does not destroy your setup: the seven
@@ -143,7 +172,8 @@ DROP TABLE IF EXISTS
  PREFIX_zenx_shipping_origins, PREFIX_zenx_shipping_processing,
  PREFIX_zenx_shipping_boxes;
 DELETE FROM PREFIX_configuration
- WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
+ WHERE configuration_key LIKE 'MODULE_SHIPPING_ZENXSHIPPING_%'
+    OR configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
 DELETE FROM PREFIX_admin_pages_to_profiles
  WHERE page_key = 'toolsJnsShipStationRates';
 ```
