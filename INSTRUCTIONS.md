@@ -1,0 +1,99 @@
+# zenX Shipping — instructions
+
+> **ShipStation account required.** zenX Shipping requires a
+> ShipStation account. Connect your carriers in ShipStation first.
+> Classic mode uses a ShipStation API key + secret and quotes parcel
+> only (UPS/FedEx/USPS). Version 2 uses a ShipStation v2 API key and
+> can quote parcel + freight; freight also requires a connected
+> freight provider in ShipStation. Demo mode shows sample rates and
+> does not need an account.
+
+## Install
+
+1. Install the plugin (Admin > Modules > Plugin Manager). The
+   installer creates the zenX Shipping tables and registers
+   **Tools > zenX Shipping**.
+2. Modules > Shipping > install **zenX Shipping**. Leave it disabled
+   until your key is entered and test quotes look right.
+3. In ShipStation: Settings > Account > API Settings > **API Version
+   V2 > Generate API Key** — copy it into **ShipStation v2 API Key**
+   in the module settings. (Classic mode instead: Classic API Key +
+   Secret, parcel only, store origin only.)
+4. Set the store origin name/address/city/state/postcode/phone.
+5. Freight: connect a freight provider in ShipStation first
+   (Settings > Shipping > Freight). The module auto-discovers the
+   provider account; pin the Freight Provider Account ID only if you
+   have several.
+6. If the store already has configured shipping data (carrier rules,
+   vendor origins, pickup regions, processing days, boxes), open
+   **Tools > zenX Shipping** and click **Migrate existing shipping
+   data into zenX Shipping**. It is one click, idempotent, and shows
+   counts. Quoting then reads only zenX Shipping's own tables.
+   A fresh store with no existing data starts empty and uses the
+   Default Services list.
+
+## Configure (Tools > zenX Shipping managers)
+
+Everything is edited with Add/Edit/Delete buttons and dropdowns —
+no JSON or text blobs for normal editing:
+
+- **Carrier rules** — per Shipping tag, which carriers/services may
+  quote by weight band and destination region (e.g. a light-parcel
+  tag USPS only up to 5 lb, UPS Ground only 5–150 lb, freight over
+  150 lb; a FedEx tag Ground/Home only; a freight-only tag freight
+  only). UPS Ground Saver stays hidden unless **Also Offer UPS
+  Ground Saver** is on.
+- **Vendor ship-from origins** — where each vendor/tag ships from;
+  each origin leg is rated separately and summed.
+- **Vendor pickup warehouses + pickup addresses** — free pickup at
+  the vendor warehouse when the customer postcode is in its pickup
+  region for the product's Shipping tag. Disabled warehouses stay
+  hidden. Pickup shows the warehouse address and a
+  Ready-for-Pickup-By date.
+- **Processing days** — per tag/carrier warehouse delay added before
+  transit in the Delivery By date.
+- **Boxes** — search/add/edit/delete box dimensions, max pounds and
+  Active. Loose items pack into the smallest active box that fits;
+  own-box items ship alone. The chosen box dimensions are rated and
+  shown in the package summary.
+- **Product-edit Shipper dropdown** — Stock plus your vendor tags.
+  Tags already on products and tags in the carrier rules appear
+  automatically; values are saved to the product unchanged.
+
+## Quoting behaviour
+
+- Parcel: ShipStation API v2 rates, carriers auto-discovered,
+  filtered to the carriers/services the rules allow. Classic API
+  fallback quotes parcel from the store origin.
+- Freight (LTL): ShipStation v2 freight quotes via your connected
+  freight provider, pallet handling unit, product freight
+  class/NMFC, liftgate/notify/residential accessorials. Freight
+  shows pallet(s), not package count.
+- Freight delivery-location dropdown: Commercial Business,
+  Commercial with Dock, Residential / Home (+ optional Inside
+  Delivery), Construction Site, Terminal Pickup. The pick is
+  remembered cart → checkout and re-rates accessorials. Terminal
+  Pickup shows the carrier terminal address + phone. The dropdown
+  hides when pickup is the only option.
+- Optional store rules (module settings): flooring carton rule
+  (3 cartons or less = call for shipping, over 3 = freight only;
+  vendor pickup can still satisfy it), free shipping over a
+  threshold for eligible items (never-free flag and longest-side
+  limit stop it), markup percent, handling fee.
+- Delivery dates: bold carrier/freight service, package/pallet
+  summary, grey "(Delivery By: Weekday, Month D, YYYY)" and a red
+  processing-delay line. Cheapest method shows first; the rest hide
+  behind "Show N more shipping options" in the cart estimator and
+  checkout.
+- Quote only — zenX Shipping never buys a label or books freight.
+  Labels and freight are booked in ShipStation.
+
+## Test before enabling
+
+Use Demo Mode (labelled sample rates, no API call) or the
+Tools > zenX Shipping test page with your real key: a light parcel,
+a heavier parcel, a vendor-origin parcel, a freight shipment, a
+vendor pickup postcode, and a mixed cart. Then turn Demo Mode off
+and enable. Never leave demo mode on in a live store.
+
+GPL-2.0. ShipStation is a trademark of its owner; not affiliated.
