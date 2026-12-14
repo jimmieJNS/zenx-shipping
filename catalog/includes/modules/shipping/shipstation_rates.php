@@ -22,7 +22,7 @@
  *    shipping from the store + two vendors quotes all three legs.
  *  - STORE RULES built in:
  *    flooring 3 cartons or less = call-for-shipping message (no
- *    online quote, Store Pickup module still offered separately);
+ *    online shipping quote; $0 store pickup still offered);
  *    flooring over 3 cartons = freight only; free shipping for
  *    eligible tools/supplies over the threshold (never-free flag
  *    and longest-side limit honoured; no weight limit). POS/admin exempt
@@ -61,11 +61,15 @@
  *    method's pickup region for the product's Shipping tag — e.g.
  *    each vendor warehouse. Disabled
  *    pickup methods stay hidden, exactly as
- *    in the configured shipping methods. Store pickup is NOT duplicated here (the
- *    Store Pickup module covers it), and local delivery is not a
- *    pickup method. Pickup also satisfies the flooring rule: 3
- *    cartons or less can still be picked up at the vendor warehouse
- *    when the postcode is in its pickup region.
+ *    in the configured shipping methods. Local delivery is not a
+ *    pickup method. STORE PICKUP is built in too: $0 pickup at the
+ *    store (origin name/address settings) when the customer
+ *    postcode is in the store pickup region (STORE_PICKUP_POSTCODES,
+ *    else the configured "Stock - Local" pickup region, else all
+ *    postcodes) — no separate Store Pickup module needed. Pickup
+ *    also satisfies the flooring rule: 3 cartons or less can still
+ *    be picked up at the store / vendor warehouse when the postcode
+ *    is in its pickup region.
  *  - DELIVERY DATE styling in zenX style: bold service,
  *    package summary, grey "(Delivery By: Weekday, Month D, YYYY)"
  *    (transit days + processing days, weekends skipped) and a red
@@ -845,8 +849,8 @@ class shipstation_rates extends base
      * group's Shipping tag(s). Price comes from the method's table
      * of rates ("<price>*:0</price>" = free pickup). Disabled
      * disabled methods never show. Store pickup
-     * ("Stock - Local") is excluded — the Store Pickup module
-     * already offers it — and Local Delivery is not pickup.
+     * ("Stock - Local") is excluded here — storePickupRates()
+     * offers it for every tag — and Local Delivery is not pickup.
      *
      * Every tag in the group must be pickup-eligible at the same
      * warehouse: a group mixing a pickup tag with a non-pickup tag
@@ -924,6 +928,81 @@ class shipstation_rates extends base
             }
         }
         return $rates ?? [];
+    }
+
+    /**
+     * $0 store pickup, built into zenX Shipping (no separate Store
+     * Pickup module). Offered for every shipment group — the store
+     * can order vendor items in for pickup — when the customer
+     * postcode is in the store pickup region: STORE_PICKUP_POSTCODES
+     * when set, else the configured enabled "Stock - Local" /
+     * "Store Pickup" pickup region, else every postcode. Name and
+     * address come from the Store Origin settings (falling back to
+     * the configured pickup address / store name). Also satisfies
+     * the flooring rule: 3 cartons or less shows store pickup with
+     * a call-for-shipping note instead of an online shipping quote.
+     */
+    public function storePickupRates(array $dest, bool $flooringCallOnly = false): array
+    {
+        global $db;
+        if (!$this->cfgBool('STORE_PICKUP', true)) {
+            return [];
+        }
+        $zip = substr(preg_replace('/[^0-9]/', '', (string)($dest['postcode'] ?? '')), 0, 5);
+        if ($zip === '') {
+            return [];
+        }
+        $postcodes = $this->cfg('STORE_PICKUP_POSTCODES');
+        $address = '';
+        if ($postcodes === '' && $this->zenxTablesExist()) {
+            try {
+                $row = $db->Execute(
+                    "SELECT rc.countries_postcodes, rc.address" .
+                    " FROM " . $this->zenxTable('methods') . " m" .
+                    " JOIN " . $this->zenxTable('regions') . " rc ON rc.method_ref = m.method_ref" .
+                    " WHERE m.enabled = 1" .
+                    " AND (m.admin_title = 'Stock - Local' OR m.admin_title LIKE 'Store Pickup%')" .
+                    " ORDER BY m.method_ref, rc.region LIMIT 1"
+                );
+                if (!$row->EOF) {
+                    $postcodes = (string)($row->fields['countries_postcodes'] ?? '');
+                    $address = trim((string)($row->fields['address'] ?? ''));
+                }
+            } catch (Throwable $e) {
+                // No configured store pickup region: all postcodes.
+            }
+        }
+        if (!$this->advRegionMatchesZip($postcodes, $zip)) {
+            return [];
+        }
+        $storeName = $this->cfg('ORIGIN_NAME');
+        if ($storeName === '' && defined('STORE_NAME')) {
+            $storeName = trim((string)STORE_NAME);
+        }
+        if ($address === '') {
+            $parts = array_filter([
+                $this->cfg('ORIGIN_ADDRESS'),
+                trim($this->cfg('ORIGIN_CITY') . ', ' . $this->cfg('ORIGIN_STATE')
+                    . ' ' . $this->cfg('ORIGIN_POSTCODE'), ', '),
+            ]);
+            $address = implode(', ', $parts);
+        }
+        $rate = [
+            'name' => 'Store Pickup' . ($storeName !== '' ? ' — ' . $storeName : ''),
+            'cost' => 0.0,
+            'days' => null,
+            'carrier' => 'pickup',
+            'pickup' => true,
+            'store_pickup' => true,
+            'pickup_address' => $address,
+        ];
+        if ($flooringCallOnly) {
+            $phone = $this->storePhone();
+            $rate['note'] = 'Flooring shipping for 3 cartons or less is by phone — call '
+                . ($storeName !== '' ? $storeName : 'the store')
+                . ($phone !== '' ? ' at ' . $phone : '') . ', or choose Store Pickup.';
+        }
+        return ['store_pickup' => $rate];
     }
 
     /** Display name for a vendor pickup rate, from the zenX Shipping titles. */
@@ -2586,6 +2665,10 @@ class shipstation_rates extends base
                 $title .= "<br /><span style='font-size:12px; color:#7f8c8d; font-weight:normal;'>📍 "
                     . $esc($rate['pickup_address']) . '</span>';
             }
+            if (!empty($rate['note'])) {
+                $title .= "<br /><span style='font-size:12px; color:#c0392b; font-weight:bold;'>"
+                    . $esc($rate['note']) . '</span>';
+            }
             if ($this->cfgBool('SHOW_DELIVERY_DATE', true)) {
                 [$readyDate, $processing] = $this->pickupReadyBy($group);
                 $title .= "<br /><span style='font-size:12px; font-weight:normal; color:#7f8c8d;'>(Ready for Pickup By: "
@@ -2707,16 +2790,18 @@ class shipstation_rates extends base
                 && $g['free_longest'] <= (float)$this->cfg('FREE_MAX_LENGTH', '108')
                 && $g['free_subtotal'] >= $g['subtotal'] - 0.005;
             // Vendor local pickup (zenX Shipping): free at the
-            // vendor warehouse when the postcode is in its region.
-            $pickupRates = $this->vendorPickupRates($g, $dest);
+            // vendor warehouse when the postcode is in its region,
+            // plus $0 store pickup built into this module.
+            $pickupRates = $this->storePickupRates($dest, $flooringCallOnly)
+                + $this->vendorPickupRates($g, $dest);
             if ($flooringCallOnly) {
                 // No online shipping quote for 3 cartons or less;
-                // pickup at the vendor warehouse is the only option
-                // this module may offer (Store Pickup is separate).
+                // store / vendor warehouse pickup is the only option
+                // this module may offer.
                 if ($pickupRates === []) {
                     $storeName = defined('STORE_NAME') && trim((string)STORE_NAME) !== '' ? trim((string)STORE_NAME) : 'the store';
                     $phone = $this->storePhone();
-                    $this->quotes['error'] = 'Flooring orders of 3 cartons or less cannot be quoted online — please call ' . $storeName . ($phone !== '' ? ' at ' . $phone : '') . ' for shipping, or choose Store Pickup.';
+                    $this->quotes['error'] = 'Flooring orders of 3 cartons or less cannot be quoted online — please call ' . $storeName . ($phone !== '' ? ' at ' . $phone : '') . ' for shipping or pickup options.';
                     return $this->quotes;
                 }
                 $rated[] = ['group' => $g, 'rates' => $pickupRates];
@@ -3508,8 +3593,14 @@ class shipstation_rates extends base
                 'Only show the carriers/services chosen for each Shipping tag, by weight band and destination region (e.g. a light-parcel tag USPS only up to 5 lb, UPS Ground only 5-150 lb, freight over 150 lb; a FedEx tag Ground/Home only; a freight-only tag freight only).',
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['VENDOR_PICKUP', 'Vendor Local Pickup', 'True',
-                'Offer free pickup at the vendor warehouse for every enabled vendor pickup method when the customer postcode is in that warehouse pickup region (each vendor warehouse in its pickup region). Disabled pickup methods stay hidden. Store Pickup remains its own module.',
+                'Offer free pickup at the vendor warehouse for every enabled vendor pickup method when the customer postcode is in that warehouse pickup region (each vendor warehouse in its pickup region). Disabled pickup methods stay hidden.',
                 "zen_cfg_select_option(array('True', 'False'), "],
+            ['STORE_PICKUP', 'Store Pickup', 'True',
+                'Offer $0 pickup at your store (Store Origin name/address below), built into zenX Shipping — no separate Store Pickup module needed. Shown when the customer postcode is in the store pickup region, including flooring orders of 3 cartons or less (with a call-for-shipping note).',
+                "zen_cfg_select_option(array('True', 'False'), "],
+            ['STORE_PICKUP_POSTCODES', 'Store Pickup Postcodes (optional)', '',
+                'Comma-separated customer postcodes that may choose store pickup (e.g. 34652,34668). Blank = use the configured Stock - Local pickup region when one exists, otherwise every postcode.',
+                ''],
             ['ALLOW_GROUND_SAVER', 'Also Offer UPS Ground Saver', 'False',
                 'Ground Saver stays hidden while carrier rules are on unless this is turned on. Turn on to also offer it wherever UPS Ground is allowed.',
                 "zen_cfg_select_option(array('True', 'False'), "],

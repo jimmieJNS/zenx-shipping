@@ -46,6 +46,10 @@ no JSON or text blobs for normal editing:
   Ground Saver** is on.
 - **Vendor ship-from origins** — where each vendor/tag ships from;
   each origin leg is rated separately and summed.
+- **Store Pickup** (module settings) — $0 pickup at your store,
+  built in; no separate Store Pickup module needed. Set Store
+  Origin name/address, and optionally Store Pickup Postcodes
+  (blank = configured Stock - Local region, else all postcodes).
 - **Vendor pickup warehouses + pickup addresses** — free pickup at
   the vendor warehouse when the customer postcode is in its pickup
   region for the product's Shipping tag. Disabled warehouses stay
@@ -78,7 +82,7 @@ no JSON or text blobs for normal editing:
   hides when pickup is the only option.
 - Optional store rules (module settings): flooring carton rule
   (3 cartons or less = call for shipping, over 3 = freight only;
-  vendor pickup can still satisfy it), free shipping over a
+  store/vendor pickup can still satisfy it), free shipping over a
   threshold for eligible items (never-free flag and longest-side
   limit stop it), markup percent, handling fee.
 - Delivery dates: bold carrier/freight service, package/pallet

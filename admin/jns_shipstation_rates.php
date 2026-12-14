@@ -553,8 +553,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $rates = $type === 'freight'
             ? $module->quoteFreightGroup($group, $dest)
             : $module->quoteParcelGroup($group, $dest);
-        // Vendor local pickup (zenX Shipping) for this tag/ZIP.
-        $pickupRates = $module->vendorPickupRates($group, $dest);
+        // Store pickup + vendor local pickup (zenX Shipping) for this ZIP.
+        $pickupRates = $module->storePickupRates($dest)
+            + $module->vendorPickupRates($group, $dest);
         $totals = [];
         if ($rates === null && $pickupRates === []) {
             $totals['error'] = ['name' => 'API call failed — check v2 API key, carriers / freight provider connected in ShipStation', 'cost' => null];
@@ -1293,7 +1294,7 @@ carrier codes in the module settings match.</p>
 <li>Vendor ship-from origins and vendor pickup addresses are managed with the Add/Edit buttons above — no text blobs to type. Carrier/service choices are controlled by Carrier Rules, SERVICES and DEFAULT_SERVICES.</li>
 <li>Delivery dates show (Delivery By: date) plus the red warehouse processing delay line. Processing days are edited in the Processing days manager above.</li>
 <li>Freight quotes show the zenX-style delivery-location dropdown (Commercial Business / Commercial with Dock / Residential / Construction Site / Terminal Pickup, plus Inside Delivery on residential); the pick carries from cart estimate to checkout and rates liftgate/residential/construction/hold-at-terminal accordingly. Terminal Pickup also shows the carrier terminal street address + phone (Google Places lookup near the customer; looked up automatically, no key or ID to enter).</li>
-<li>Vendor local pickup: free pickup at the vendor warehouse shows when the customer ZIP is in that warehouse's pickup region for the product's Shipping tag. Disabled pickup methods stay hidden. Store Pickup stays its own module; local delivery is not pickup.</li>
+<li>Vendor local pickup: free pickup at the vendor warehouse shows when the customer ZIP is in that warehouse's pickup region for the product's Shipping tag. Disabled pickup methods stay hidden. $0 Store Pickup is built into zenX Shipping (Store Pickup settings on the module); local delivery is not pickup.</li>
 <li>Quote only — labels and freight booking still happen in ShipStation.</li>
 </ul>
 </div>

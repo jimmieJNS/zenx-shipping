@@ -28,10 +28,14 @@ freight.
   destination region (e.g. a light-parcel tag USPS only up to 5 lb, UPS Ground only
   5–150 lb, freight over 150 lb; a FedEx tag Ground/Home only;
   a freight-only tag freight only). UPS Ground Saver stays hidden unless explicitly allowed.
-- **Vendor local pickup is built in:** free pickup at
-  the vendor warehouse for every enabled Vendor Pickup method when
-  the customer postcode is in its pickup region; disabled methods
-  stay hidden; flooring ≤3 cartons can still be picked up.
+- **Store + vendor local pickup are built in:** $0 pickup at your
+  store (Store Origin name/address; region from Store Pickup
+  Postcodes, else the configured Stock - Local region, else all
+  postcodes — no separate Store Pickup module needed) and free
+  pickup at the vendor warehouse for every enabled Vendor Pickup
+  method when the customer postcode is in its pickup region;
+  disabled methods stay hidden; flooring ≤3 cartons can still be
+  picked up (with a call-for-shipping note).
 - Classic API fallback (parcel, store origin) when API_VERSION=classic.
 - Demo mode with labelled sample parcel + freight rates, plus a
   Tools > zenX Shipping test page (parcel/freight, origin lookup).
