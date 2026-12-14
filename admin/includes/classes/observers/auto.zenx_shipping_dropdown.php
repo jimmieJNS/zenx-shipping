@@ -18,6 +18,63 @@ if (!defined('IS_ADMIN_FLAG')) {
 
 class zcObserverZenxShippingDropdown extends base
 {
+    /** Actual table exists? (information_schema, cached per request) */
+    private function tableExists(string $table): bool
+    {
+        global $db;
+        static $cache = [];
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) {
+            return false;
+        }
+        if (!isset($cache[$table])) {
+            try {
+                $row = $db->Execute(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES" .
+                    " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" .
+                    $db->prepare_input($table) . "' LIMIT 1"
+                );
+                $cache[$table] = !$row->EOF;
+            } catch (Throwable $e) {
+                $cache[$table] = false;
+            }
+        }
+        return $cache[$table];
+    }
+
+    /** zenX tag-methods table, DB_PREFIX included (legacy fallback). */
+    private function tagMethodsTable(): string
+    {
+        $base = 'zenx_shipping_tag_methods';
+        $prefix = defined('DB_PREFIX') ? (string)DB_PREFIX : '';
+        if ($prefix === '') {
+            return $base;
+        }
+        $prefixed = $prefix . $base;
+        return ($this->tableExists($prefixed) || !$this->tableExists($base))
+            ? $prefixed : $base;
+    }
+
+    /** Does products.Shipping exist? (installer adds it when missing) */
+    private function shippingColumnExists(): bool
+    {
+        global $db;
+        static $exists = null;
+        if ($exists === null) {
+            try {
+                $row = $db->Execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS" .
+                    " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" .
+                    $db->prepare_input(TABLE_PRODUCTS) .
+                    "' AND COLUMN_NAME = 'Shipping' LIMIT 1"
+                );
+                $exists = !$row->EOF;
+            } catch (Throwable $e) {
+                $exists = false;
+            }
+        }
+        return $exists;
+    }
+
     public function __construct()
     {
         $this->attach($this, [
@@ -53,10 +110,13 @@ class zcObserverZenxShippingDropdown extends base
         // is not in the options list (never silently rewrite a tag).
         global $db;
         try {
-            $rows = $db->Execute(
+            $rows = $this->shippingColumnExists() ? $db->Execute(
                 "SELECT DISTINCT Shipping FROM " . TABLE_PRODUCTS
                 . " WHERE Shipping <> '' AND Shipping IS NOT NULL"
-            );
+            ) : null;
+            if ($rows === null) {
+                throw new RuntimeException('No Shipping column');
+            }
             while (!$rows->EOF) {
                 $value = trim((string)$rows->fields['Shipping']);
                 if ($value !== '' && !isset($seen[$value])
@@ -72,7 +132,7 @@ class zcObserverZenxShippingDropdown extends base
         // any product uses them.
         try {
             $rows = $db->Execute(
-                "SELECT DISTINCT tag FROM zenx_shipping_tag_methods WHERE tag <> ''"
+                "SELECT DISTINCT tag FROM " . $this->tagMethodsTable() . " WHERE tag <> ''"
             );
             while (!$rows->EOF) {
                 $value = trim((string)$rows->fields['tag']);
@@ -94,7 +154,7 @@ class zcObserverZenxShippingDropdown extends base
         if (isset($pInfo->Shipping) && trim((string)$pInfo->Shipping) !== '') {
             return trim((string)$pInfo->Shipping);
         }
-        if ($productsId > 0) {
+        if ($productsId > 0 && $this->shippingColumnExists()) {
             global $db;
             try {
                 $row = $db->Execute(
@@ -114,7 +174,10 @@ class zcObserverZenxShippingDropdown extends base
     {
         if ($eventID === 'NOTIFY_ADMIN_PRODUCT_COLLECT_INFO_EXTRA_INPUTS') {
             static $rendered = false;
-            if ($rendered || !is_array($extraProductInputs)) {
+            if ($rendered || !is_array($extraProductInputs)
+                || !$this->shippingColumnExists()) {
+                // No Shipping column (installer not run): do not
+                // render a dropdown whose pick could not be saved.
                 return;
             }
             // Do not double-render if another tool already added a
@@ -157,7 +220,9 @@ class zcObserverZenxShippingDropdown extends base
         }
 
         if ($eventID === 'NOTIFY_MODULES_UPDATE_PRODUCT_END') {
-            if (!isset($_POST['zenx_shipping_tag'])) {
+            if (!isset($_POST['zenx_shipping_tag'])
+                || !is_scalar($_POST['zenx_shipping_tag'])
+                || !$this->shippingColumnExists()) {
                 return;
             }
             $productsId = (int)($paramsArray['products_id'] ?? 0);

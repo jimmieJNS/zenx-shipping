@@ -11,8 +11,9 @@
 ## Install
 
 1. Install the plugin (Admin > Modules > Plugin Manager). The
-   installer creates the zenX Shipping tables and registers
-   **Tools > zenX Shipping**.
+   installer creates the zenX Shipping tables (with your
+   `DB_PREFIX`), adds the optional product shipping columns when
+   missing, and registers **Tools > zenX Shipping**.
 2. Modules > Shipping > install **zenX Shipping**. Leave it disabled
    until your key is entered and test quotes look right.
 3. In ShipStation: Settings > Account > API Settings > **API Version
@@ -97,3 +98,81 @@ vendor pickup postcode, and a mixed cart. Then turn Demo Mode off
 and enable. Never leave demo mode on in a live store.
 
 GPL-2.0. ShipStation is a trademark of its owner; not affiliated.
+
+## Vanilla stores, DB_PREFIX and product columns
+
+The plugin installer creates the seven zenX tables with your
+store's `DB_PREFIX` and adds the optional per-product shipping
+columns when missing (`products_length/width/height`,
+`product_ships_in_own_box`, `product_is_always_free_shipping`,
+`Shipping`, `vendor`, `ships_from_vendor`,
+`products_freightquote_class`, `products_freightquote_nmfc`,
+`products_pallet_qty`, and attribute length/width/height). Existing
+columns/data are never altered; safe defaults apply (store origin,
+no dimensions, free-shipping eligible), and every read is guarded
+if a column is absent. A fresh store with no legacy shipping data
+starts empty and uses Default Services from the store origin. The
+flooring carton rule uses the **Flooring/Molding Category IDs**
+settings, or categories named "Flooring"/"Moldings" when those are
+blank; turn the rule off if you do not sell flooring by the carton.
+
+## Upgrade / reinstall
+
+Back up first, then Plugin Manager upgrade/install as prompted.
+Schema repair is idempotent and preserves configuration, zenX
+tables and product shipping data.
+
+## Uninstall
+
+1. Modules > Shipping: remove **zenX Shipping** (deletes its
+   settings, credentials included).
+2. Modules > Plugin Manager: uninstall **zenX Shipping** (removes
+   the Tools page/profile registration, the installed-modules list
+   entry, and any remaining `MODULE_SHIPPING_SHIPSTATION_RATES_*`
+   configuration, including the internal terminal maps key).
+
+Uninstall intentionally **keeps** the seven `zenx_shipping_*`
+tables (with your `DB_PREFIX`) and the product shipping
+columns/data, so an accidental uninstall does not destroy your
+setup and reinstalling reconnects to them. Settings and credentials
+must be re-entered after a reinstall.
+
+### Complete removal / purge (only if you truly want the data gone)
+
+Back up first. After uninstalling, delete
+`zc_plugins/JnsShipStationRates/` and run the following, replacing
+`PREFIX_` with your Zen Cart `DB_PREFIX` (often blank — then remove
+`PREFIX_` entirely):
+
+```sql
+DROP TABLE IF EXISTS
+ PREFIX_zenx_shipping_methods, PREFIX_zenx_shipping_tag_methods,
+ PREFIX_zenx_shipping_regions, PREFIX_zenx_shipping_carrier_configs,
+ PREFIX_zenx_shipping_origins, PREFIX_zenx_shipping_processing,
+ PREFIX_zenx_shipping_boxes;
+DELETE FROM PREFIX_configuration
+ WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
+DELETE FROM PREFIX_admin_pages_to_profiles
+ WHERE page_key = 'toolsJnsShipStationRates';
+```
+
+Optional product columns may be shared with other shipping tools;
+only drop one if you are sure nothing else uses it (never drop the
+standard Zen Cart `product_is_always_free_shipping` field as part
+of this purge):
+
+```sql
+-- Optional, only when nothing else uses these columns:
+ALTER TABLE PREFIX_products
+ DROP COLUMN products_length, DROP COLUMN products_width,
+ DROP COLUMN products_height, DROP COLUMN product_ships_in_own_box,
+ DROP COLUMN Shipping, DROP COLUMN vendor,
+ DROP COLUMN ships_from_vendor,
+ DROP COLUMN products_freightquote_class,
+ DROP COLUMN products_freightquote_nmfc,
+ DROP COLUMN products_pallet_qty;
+ALTER TABLE PREFIX_products_attributes
+ DROP COLUMN products_attributes_length,
+ DROP COLUMN products_attributes_width,
+ DROP COLUMN products_attributes_height;
+```

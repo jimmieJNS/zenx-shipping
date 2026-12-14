@@ -52,7 +52,7 @@ module's tables or files. The product-edit **Shipper** dropdown
 `admin/includes/languages/english/zenx_shipping_custom_product_field_functionality.php`
 plus an admin observer that renders/saves it without double-loading.
 
-Install: plugin installer creates the tables. If the store already has
+Install: plugin installer creates the tables (with your `DB_PREFIX`) and adds the optional product shipping columns when missing — see Install/Uninstall below. If the store already has
 configured shipping data, open **Tools > zenX Shipping** and click
 **Migrate existing shipping data into zenX Shipping** (one click,
 idempotent, counts shown). Managers on the same page: carrier rules,
@@ -60,3 +60,112 @@ vendor pickup warehouses, processing days, boxes (search/add/edit/
 delete), pickup addresses and ship-from origins. Loose items pack
 into the smallest box that fits; own-box items ship alone. Generic
 installs without existing data start empty and use Default Services.
+
+## Install
+
+1. Back up the store database first.
+2. Install the plugin (Admin > Modules > Plugin Manager). The
+   installer registers **Tools > zenX Shipping**, creates the seven
+   zenX tables with your store's `DB_PREFIX` (for example
+   `zen_zenx_shipping_methods` when the prefix is `zen_`), and adds
+   the optional per-product shipping columns listed below when a
+   vanilla store does not already have them. Existing columns and
+   data are never altered, and tables left by a pre-`DB_PREFIX`
+   version are adopted (renamed to the prefixed name) rather than
+   orphaned.
+3. Modules > Shipping > install **zenX Shipping**. It ships
+   **disabled with blank credentials**; leave it disabled until your
+   ShipStation key and store origin are entered and test quotes look
+   right, or turn on Demo Mode to try it with sample rates.
+4. If the store already has configured shipping data, open
+   **Tools > zenX Shipping** and click **Migrate existing shipping
+   data into zenX Shipping** (one click, idempotent). A fresh vanilla
+   store has nothing to migrate: it starts empty, quotes from the
+   store origin, and uses the Default Services list.
+
+### Optional product columns (added by the installer when missing)
+
+`products_length`, `products_width`, `products_height`,
+`product_ships_in_own_box`, `product_is_always_free_shipping`,
+`Shipping` (the Shipper tag), `vendor`, `ships_from_vendor`,
+`products_freightquote_class`, `products_freightquote_nmfc` and
+`products_pallet_qty` on `products`, plus
+`products_attributes_length/width/height` on `products_attributes`.
+Defaults are safe (no dimensions, store origin, free-shipping
+eligible, no freight class/NMFC/pallet quantity), and every read is
+guarded, so quoting also works if a column is later removed. The
+product-edit **Shipper** dropdown saves to `products.Shipping`.
+
+The flooring carton rule finds flooring by category: set
+**Flooring Category IDs** / **Molding Category IDs** in the module
+settings, or leave them blank to match categories named "Flooring"
+and "Moldings". Turn the rule off if you do not sell flooring by the
+carton.
+
+## Upgrade / reinstall
+
+Back up first, then use Plugin Manager upgrade/install as prompted.
+Schema repair is idempotent and preserves merchant configuration,
+zenX tables and product shipping data.
+
+## Uninstall
+
+1. Modules > Shipping: remove **zenX Shipping** (this deletes its
+   settings, credentials included).
+2. Modules > Plugin Manager: uninstall **zenX Shipping**. That
+   deregisters the Tools page and admin-profile registration,
+   removes the module from the installed-shipping-modules list, and
+   deletes any remaining `MODULE_SHIPPING_SHIPSTATION_RATES_*`
+   configuration (including the internal terminal maps key).
+
+By design, uninstall **keeps merchant shipping data** so an
+accidental uninstall does not destroy your setup: the seven
+`zenx_shipping_*` tables (with your `DB_PREFIX`, if any) and the
+product shipping columns/data remain, and reinstalling reconnects
+to them. Settings and credentials must be re-entered after a
+reinstall.
+
+### Complete removal / purge (only if you truly want the data gone)
+
+Back up first. After uninstalling as above, delete the plugin
+folder `zc_plugins/JnsShipStationRates/` and run SQL like the
+following, replacing `PREFIX_` with your Zen Cart `DB_PREFIX`
+(often blank, in which case remove `PREFIX_` entirely):
+
+```sql
+DROP TABLE IF EXISTS
+ PREFIX_zenx_shipping_methods, PREFIX_zenx_shipping_tag_methods,
+ PREFIX_zenx_shipping_regions, PREFIX_zenx_shipping_carrier_configs,
+ PREFIX_zenx_shipping_origins, PREFIX_zenx_shipping_processing,
+ PREFIX_zenx_shipping_boxes;
+DELETE FROM PREFIX_configuration
+ WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
+DELETE FROM PREFIX_admin_pages_to_profiles
+ WHERE page_key = 'toolsJnsShipStationRates';
+```
+
+The optional product columns are shared territory — other shipping
+tools may use some of them (for example the freight class/NMFC/
+pallet fields). Only drop a column if you are sure nothing else
+uses it:
+
+```sql
+-- Optional, only when nothing else uses these columns:
+ALTER TABLE PREFIX_products
+ DROP COLUMN products_length, DROP COLUMN products_width,
+ DROP COLUMN products_height, DROP COLUMN product_ships_in_own_box,
+ DROP COLUMN Shipping, DROP COLUMN vendor,
+ DROP COLUMN ships_from_vendor,
+ DROP COLUMN products_freightquote_class,
+ DROP COLUMN products_freightquote_nmfc,
+ DROP COLUMN products_pallet_qty;
+ALTER TABLE PREFIX_products_attributes
+ DROP COLUMN products_attributes_length,
+ DROP COLUMN products_attributes_width,
+ DROP COLUMN products_attributes_height;
+```
+
+Do not drop `product_is_always_free_shipping` as part of this
+purge: it is a standard Zen Cart product field. This purge
+permanently deletes zenX Shipping setup data; it does not delete
+Zen Cart orders, products or customers.

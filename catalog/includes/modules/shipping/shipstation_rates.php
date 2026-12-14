@@ -106,6 +106,8 @@ class shipstation_rates extends base
     private $_carrierRuleCache = [];
     private $_terminalCache = [];
     private $_placesKey = null;
+    private $_columnCache = [];
+    private $_tableCache = [];
 
     public function __construct()
     {
@@ -154,6 +156,191 @@ class shipstation_rates extends base
             }
         }
         return $default;
+    }
+
+
+    /* ---------------- schema helpers (vanilla-stock safety) ---------------- */
+
+    private function dbPrefix(): string
+    {
+        return defined('DB_PREFIX') ? (string)DB_PREFIX : '';
+    }
+
+    /** SQL-escape a string value via the Zen Cart DB layer. */
+    private function esc($value): string
+    {
+        global $db;
+        return $db->prepare_input(is_scalar($value) ? (string)$value : '');
+    }
+
+    /** Scalar request value, or $default for arrays/objects/missing. */
+    private function requestScalar(array $source, string $key, string $default = ''): string
+    {
+        $value = $source[$key] ?? null;
+        return is_scalar($value) ? (string)$value : $default;
+    }
+
+    private function tableExistsActual(string $table): bool
+    {
+        global $db;
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) {
+            return false;
+        }
+        if (!isset($this->_tableCache[$table])) {
+            try {
+                $row = $db->Execute(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES" .
+                    " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" .
+                    $this->esc($table) . "' LIMIT 1"
+                );
+                $this->_tableCache[$table] = !$row->EOF;
+            } catch (Throwable $e) {
+                $this->_tableCache[$table] = false;
+            }
+        }
+        return $this->_tableCache[$table];
+    }
+
+    /**
+     * Actual name of a zenX-owned table. Uses DB_PREFIX; on a
+     * prefixed store where only a pre-DB_PREFIX unprefixed table
+     * exists (and the installer has not adopted it yet), that table
+     * keeps being used so existing data is never orphaned.
+     */
+    private function zenxTable(string $suffix): string
+    {
+        $allowed = ['methods', 'tag_methods', 'regions', 'carrier_configs',
+            'origins', 'processing', 'boxes'];
+        if (!in_array($suffix, $allowed, true)) {
+            throw new InvalidArgumentException('Unknown zenX Shipping table: ' . $suffix);
+        }
+        $base = 'zenx_shipping_' . $suffix;
+        $prefix = $this->dbPrefix();
+        if ($prefix === '') {
+            return $base;
+        }
+        $prefixed = $prefix . $base;
+        if ($this->tableExistsActual($prefixed) || !$this->tableExistsActual($base)) {
+            return $prefixed;
+        }
+        return $base;
+    }
+
+    /**
+     * Actual name of a legacy advshipper_* table (migration only),
+     * prefixed or unprefixed, or null when it does not exist.
+     */
+    private function legacyTable(string $base): ?string
+    {
+        $allowed = ['advshipper_method_configs', 'advshipper_method_admin_titles',
+            'advshipper_method_titles', 'advshipper_method_custom_product_field_values',
+            'advshipper_region_configs', 'advshipper_region_titles',
+            'advshipper_region_ups_configs', 'advshipper_region_fedex_configs',
+            'advshipper_region_usps_configs', 'advshipper_region_freightquote_configs',
+            'advshipper_boxes_manager'];
+        if (!in_array($base, $allowed, true)) {
+            return null;
+        }
+        $prefixed = $this->dbPrefix() . $base;
+        if ($prefixed !== $base && $this->tableExistsActual($prefixed)) {
+            return $prefixed;
+        }
+        return $this->tableExistsActual($base) ? $base : null;
+    }
+
+    /** Does $table (actual name, prefix included) have $column? Cached. */
+    private function columnExists(string $table, string $column): bool
+    {
+        global $db;
+        if (!preg_match('/^[A-Za-z0-9_]+$/', $table)
+            || !preg_match('/^[A-Za-z0-9_]+$/', $column)) {
+            return false;
+        }
+        $key = $table . '.' . $column;
+        if (!isset($this->_columnCache[$key])) {
+            try {
+                $row = $db->Execute(
+                    "SELECT COLUMN_NAME FROM information_schema.COLUMNS" .
+                    " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" .
+                    $this->esc($table) . "' AND COLUMN_NAME = '" .
+                    $this->esc($column) . "' LIMIT 1"
+                );
+                $this->_columnCache[$key] = !$row->EOF;
+            } catch (Throwable $e) {
+                $this->_columnCache[$key] = false;
+            }
+        }
+        return $this->_columnCache[$key];
+    }
+
+    /**
+     * Optional (non-stock) product columns this module can use, with
+     * the safe default used when the column is absent on a vanilla
+     * store: no dimensions, not own-box, free-shipping eligible,
+     * store origin, no freight class/NMFC/pallet quantity.
+     * Column => [default SQL literal, definition if installer adds it].
+     */
+    private function optionalProductColumns(): array
+    {
+        return [
+            'products_length' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+            'products_width' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+            'products_height' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+            'product_ships_in_own_box' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
+            'product_is_always_free_shipping' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
+            'Shipping' => ["''", "varchar(191) NOT NULL DEFAULT ''"],
+            'vendor' => ["''", "varchar(191) NOT NULL DEFAULT ''"],
+            'ships_from_vendor' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
+            'products_freightquote_class' => ["''", "varchar(10) NOT NULL DEFAULT ''"],
+            'products_freightquote_nmfc' => ["''", "varchar(32) NOT NULL DEFAULT ''"],
+            'products_pallet_qty' => ['0', "decimal(10,2) NOT NULL DEFAULT 0"],
+        ];
+    }
+
+    /** Optional attribute dimension columns, same idea. */
+    private function optionalAttributeColumns(): array
+    {
+        return [
+            'products_attributes_length' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+            'products_attributes_width' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+            'products_attributes_height' => ['0', "decimal(10,4) NOT NULL DEFAULT 0"],
+        ];
+    }
+
+    /**
+     * SELECT list fragment for optional columns: the real column
+     * when present, a default literal aliased to the column name
+     * when absent, so quoting never fatals on a vanilla store.
+     */
+    private function optionalSelectList(string $table, array $columns): string
+    {
+        $parts = [];
+        foreach ($columns as $column => [$default]) {
+            $parts[] = $this->columnExists($table, $column)
+                ? $column
+                : $default . ' AS ' . $column;
+        }
+        return implode(', ', $parts);
+    }
+
+    /**
+     * Add the optional product/attribute shipping columns when
+     * missing (installer / module install only, never at quote
+     * time). Existing columns and data are left untouched.
+     */
+    public function ensureShippingColumns(): void
+    {
+        global $db;
+        foreach ([TABLE_PRODUCTS => $this->optionalProductColumns(),
+                  TABLE_PRODUCTS_ATTRIBUTES => $this->optionalAttributeColumns()] as $table => $columns) {
+            foreach ($columns as $column => [, $definition]) {
+                if (!$this->columnExists($table, $column)) {
+                    $db->Execute("ALTER TABLE " . $table .
+                        " ADD COLUMN " . $column . " " . $definition);
+                    $this->_columnCache[$table . '.' . $column] = true;
+                }
+            }
+        }
     }
 
     /**
@@ -297,10 +484,11 @@ class shipstation_rates extends base
         }
         $this->_zenxTables = false;
         try {
+            $names = array_map(fn($suffix) => "'" . $this->esc($this->zenxTable($suffix)) . "'",
+                ['methods', 'tag_methods', 'regions', 'carrier_configs']);
             $row = $db->Execute(
                 "SELECT COUNT(*) AS c FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()" .
-                " AND TABLE_NAME IN ('zenx_shipping_methods','zenx_shipping_tag_methods'," .
-                "'zenx_shipping_regions','zenx_shipping_carrier_configs')"
+                " AND TABLE_NAME IN (" . implode(',', $names) . ")"
             );
             $this->_zenxTables = !$row->EOF && (int)$row->fields['c'] >= 4;
         } catch (Throwable $e) {
@@ -365,10 +553,10 @@ class shipstation_rates extends base
     private function zenxOrigin(string $tag, string $vendor, bool $preferFreight): ?array
     {
         global $db;
-        $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "\\'"], (string)$v);
+        $esc = fn($v) => $this->esc($v);
         try {
             $row = $db->Execute(
-                "SELECT name, address, city, state, postcode, source FROM zenx_shipping_origins" .
+                "SELECT name, address, city, state, postcode, source FROM " . $this->zenxTable('origins') .
                 " WHERE tag = '" . $esc($tag) . "' LIMIT 1"
             );
             if (!$row->EOF && trim((string)$row->fields['postcode']) !== '') {
@@ -386,11 +574,22 @@ class shipstation_rates extends base
             // Fall back to the carrier-config source for the tag's methods.
             $carrierOrder = $preferFreight
                 ? ['freight', 'fedex', 'ups', 'usps'] : ['fedex', 'ups', 'freight', 'usps'];
+            // Store-stock methods never define a vendor origin.
+            // Stores migrating from a setup whose store methods are
+            // not titled "Stock..." can list those method refs in
+            // ORIGIN_EXCLUDED_METHOD_REFS instead.
+            $excludedRefs = array_values(array_filter(array_map('intval',
+                explode(',', $this->cfg('ORIGIN_EXCLUDED_METHOD_REFS'))),
+                static fn($ref) => $ref > 0));
             $rows = $db->Execute(
                 "SELECT cc.carrier, cc.source_address, cc.source_city, cc.source_state, cc.source_postcode" .
-                " FROM zenx_shipping_carrier_configs cc" .
-                " JOIN zenx_shipping_tag_methods tm ON tm.method_ref = cc.method_ref" .
-                " WHERE tm.tag = '" . $esc($tag) . "' AND cc.method_ref NOT IN (1,44,72)" .
+                " FROM " . $this->zenxTable('carrier_configs') . " cc" .
+                " JOIN " . $this->zenxTable('tag_methods') . " tm ON tm.method_ref = cc.method_ref" .
+                " LEFT JOIN " . $this->zenxTable('methods') . " m ON m.method_ref = cc.method_ref" .
+                " WHERE tm.tag = '" . $esc($tag) . "'" .
+                " AND (m.admin_title IS NULL OR m.admin_title NOT LIKE 'Stock%')" .
+                ($excludedRefs !== []
+                    ? " AND cc.method_ref NOT IN (" . implode(',', $excludedRefs) . ")" : '') .
                 " AND cc.source_postcode <> ''"
             );
             $candidates = [];
@@ -510,12 +709,12 @@ class shipstation_rates extends base
             return $this->_carrierRuleCache[$cacheKey];
         }
 
-        $esc = static fn($s) => str_replace(['\\', "'"], ['\\\\', "\\'"], (string)$s);
+        $esc = fn($v) => $this->esc($v);
         $tagList = "'" . implode("','", array_map($esc, $tags)) . "'";
         $methods = [];
         $rows = $db->Execute(
-            "SELECT DISTINCT tm.method_ref AS method FROM zenx_shipping_tag_methods tm" .
-            " JOIN zenx_shipping_methods m ON m.method_ref = tm.method_ref AND m.enabled = 1" .
+            "SELECT DISTINCT tm.method_ref AS method FROM " . $this->zenxTable('tag_methods') . " tm" .
+            " JOIN " . $this->zenxTable('methods') . " m ON m.method_ref = tm.method_ref AND m.enabled = 1" .
             " WHERE tm.tag IN ($tagList)"
         );
         while (!$rows->EOF) {
@@ -530,7 +729,7 @@ class shipstation_rates extends base
         $carrierMethods = [];
         $found = false;
         $rows = $db->Execute(
-            "SELECT method_ref AS method, table_of_rates, countries_postcodes FROM zenx_shipping_regions" .
+            "SELECT method_ref AS method, table_of_rates, countries_postcodes FROM " . $this->zenxTable('regions') .
             " WHERE method_ref IN (" . implode(',', $methods) . ")"
         );
         while (!$rows->EOF) {
@@ -588,7 +787,7 @@ class shipstation_rates extends base
             if ($methodIds !== []) {
                 try {
                     $cfgRows = $db->Execute(
-                        "SELECT services, processing_days FROM zenx_shipping_carrier_configs" .
+                        "SELECT services, processing_days FROM " . $this->zenxTable('carrier_configs') .
                         " WHERE carrier = '" . $carrierKey . "'" .
                         " AND method_ref IN (" . implode(',', $methodIds) . ")"
                     );
@@ -671,16 +870,16 @@ class shipstation_rates extends base
         if ($zip === '') {
             return [];
         }
-        $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "\\'"], (string)$v);
+        $esc = fn($v) => $this->esc($v);
         $tagList = "'" . implode("','", array_map($esc, $tags)) . "'";
         try {
             $rows = $db->Execute(
                 "SELECT tm.tag AS tag, rc.method_ref AS method, rc.region, rc.countries_postcodes," .
                 " rc.table_of_rates, m.admin_title AS admin_title, m.method_title AS method_title," .
                 " rc.region_title AS region_title, rc.address AS region_address" .
-                " FROM zenx_shipping_tag_methods tm" .
-                " JOIN zenx_shipping_methods m ON m.method_ref = tm.method_ref AND m.enabled = 1" .
-                " JOIN zenx_shipping_regions rc ON rc.method_ref = tm.method_ref" .
+                " FROM " . $this->zenxTable('tag_methods') . " tm" .
+                " JOIN " . $this->zenxTable('methods') . " m ON m.method_ref = tm.method_ref AND m.enabled = 1" .
+                " JOIN " . $this->zenxTable('regions') . " rc ON rc.method_ref = tm.method_ref" .
                 " WHERE tm.tag IN ($tagList)" .
                 " AND (m.admin_title LIKE 'Vendor Pickup%' OR m.admin_title LIKE '% - Local')" .
                 " AND m.admin_title NOT LIKE 'Stock%'" .
@@ -799,13 +998,13 @@ class shipstation_rates extends base
         if ($city === '') {
             return '';
         }
-        $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "\\'"], (string)$v);
+        $esc = fn($v) => $this->esc($v);
         $tagList = "'" . implode("','", array_map($esc, $tags)) . "'";
         try {
             $rows = $db->Execute(
                 "SELECT cc.source_address, cc.source_city, cc.source_state, cc.source_postcode" .
-                " FROM zenx_shipping_carrier_configs cc" .
-                " JOIN zenx_shipping_tag_methods tm ON tm.method_ref = cc.method_ref" .
+                " FROM " . $this->zenxTable('carrier_configs') . " cc" .
+                " JOIN " . $this->zenxTable('tag_methods') . " tm ON tm.method_ref = cc.method_ref" .
                 " WHERE tm.tag IN ($tagList)" .
                 " AND LOWER(cc.source_city) = '" . strtolower($esc($city)) . "'" .
                 " AND cc.source_postcode <> '' AND cc.source_postcode <> '" .
@@ -849,7 +1048,8 @@ class shipstation_rates extends base
      */
     public function freightDeliveryChoice(array $dest): array
     {
-        if (isset($_REQUEST['freightquote_delivery_location'])) {
+        if (isset($_REQUEST['freightquote_delivery_location'])
+            && is_scalar($_REQUEST['freightquote_delivery_location'])) {
             $loc = (int)$_REQUEST['freightquote_delivery_location'];
             $loc = ($loc >= 0 && $loc <= 4) ? $loc : 0;
             $_SESSION['jns_freightquote_delivery_location'] = $loc;
@@ -862,7 +1062,8 @@ class shipstation_rates extends base
         } else {
             $loc = !empty($dest['residential']) ? 0 : 1;
         }
-        if (isset($_REQUEST['freightquote_inside_delivery'])) {
+        if (isset($_REQUEST['freightquote_inside_delivery'])
+            && is_scalar($_REQUEST['freightquote_inside_delivery'])) {
             $_SESSION['jns_inside_delivery_selected'] =
                 ((int)$_REQUEST['freightquote_inside_delivery'] === 1) ? 1 : 0;
         }
@@ -894,7 +1095,7 @@ class shipstation_rates extends base
             return '';
         }
         [$loc, $inside] = $this->freightDeliveryChoice($dest);
-        $page = trim((string)($_GET['main_page'] ?? 'shopping_cart'));
+        $page = trim($this->requestScalar($_GET, 'main_page', 'shopping_cart'));
         $page = preg_replace('/[^a-z0-9_]/i', '', $page) ?: 'shopping_cart';
         $params = function_exists('zen_get_all_get_params')
             ? zen_get_all_get_params(['freightquote_delivery_location', 'freightquote_inside_delivery'])
@@ -1061,11 +1262,22 @@ class shipstation_rates extends base
         }
         $parents = [];
         $names = [];
+        $languageId = max(1, (int)($_SESSION['languages_id'] ?? 1));
         $res = $db->Execute(
             "SELECT c.categories_id, c.parent_id, cd.categories_name FROM " . TABLE_CATEGORIES . " c" .
             " LEFT JOIN " . TABLE_CATEGORIES_DESCRIPTION . " cd" .
-            " ON cd.categories_id = c.categories_id AND cd.language_id = 1"
+            " ON cd.categories_id = c.categories_id AND cd.language_id = " . $languageId
         );
+        // Which category tree counts as flooring: explicit category
+        // IDs from settings when given, otherwise a category named
+        // "Flooring" (moldings likewise by ID or the name
+        // "Moldings"). No store-specific IDs are baked in.
+        $flooringCatIds = array_values(array_filter(array_map('intval',
+            explode(',', $this->cfg('FLOORING_CATEGORY_IDS'))),
+            static fn($id) => $id > 0));
+        $moldingCatIds = array_values(array_filter(array_map('intval',
+            explode(',', $this->cfg('MOLDING_CATEGORY_IDS'))),
+            static fn($id) => $id > 0));
         while (!$res->EOF) {
             $parents[(int)$res->fields['categories_id']] = (int)$res->fields['parent_id'];
             $names[(int)$res->fields['categories_id']] = strtolower(trim((string)$res->fields['categories_name']));
@@ -1081,10 +1293,14 @@ class shipstation_rates extends base
             $isMolding = false;
             $guard = 0;
             while ($cat > 0 && $guard++ < 25) {
-                if ($cat === 9) {
+                if ($flooringCatIds !== []
+                    ? in_array($cat, $flooringCatIds, true)
+                    : (($names[$cat] ?? '') === 'flooring')) {
                     $isFlooring = true;
                 }
-                if ($cat === 4402 || (($names[$cat] ?? '') === 'moldings')) {
+                if ($moldingCatIds !== []
+                    ? in_array($cat, $moldingCatIds, true)
+                    : (($names[$cat] ?? '') === 'moldings')) {
                     $isMolding = true;
                 }
                 $cat = $parents[$cat] ?? 0;
@@ -1129,11 +1345,11 @@ class shipstation_rates extends base
             if ($pid < 1) {
                 continue;
             }
+            // Optional columns are defaulted when absent (vanilla
+            // store): see optionalProductColumns().
             $row = $db->Execute(
-                "SELECT products_model, products_weight, products_length, products_width, products_height," .
-                " product_ships_in_own_box, product_is_always_free_shipping, Shipping, vendor," .
-                " ships_from_vendor, products_quantity_order_min, products_freightquote_class," .
-                " products_freightquote_nmfc, products_pallet_qty" .
+                "SELECT products_model, products_weight, products_quantity_order_min, " .
+                $this->optionalSelectList(TABLE_PRODUCTS, $this->optionalProductColumns()) .
                 " FROM " . TABLE_PRODUCTS . " WHERE products_id = " . $pid . " LIMIT 1"
             );
             if ($row->EOF) {
@@ -1144,7 +1360,7 @@ class shipstation_rates extends base
             $vendor = trim((string)($f['vendor'] ?? ''));
             $isFlooring = isset($flooring['indexes'][(int)$pi]);
             $freightTag = stripos($tag, 'freight') !== false;
-            $origin = $this->resolveOrigin($tag, $vendor, (int)$f['ships_from_vendor'], $freightTag || $isFlooring);
+            $origin = $this->resolveOrigin($tag, $vendor, (int)($f['ships_from_vendor'] ?? 0), $freightTag || $isFlooring);
 
             $qtyRaw = (float)($item['quantity'] ?? 1);
             $orderMin = (float)$f['products_quantity_order_min'];
@@ -1157,9 +1373,9 @@ class shipstation_rates extends base
                 $units = max(1, (int)ceil($qtyRaw - 0.000001));
                 $unitWeight = (float)$f['products_weight'];
             }
-            $length = (float)$f['products_length'];
-            $width = (float)$f['products_width'];
-            $height = (float)$f['products_height'];
+            $length = (float)($f['products_length'] ?? 0);
+            $width = (float)($f['products_width'] ?? 0);
+            $height = (float)($f['products_height'] ?? 0);
 
             if (!empty($item['attributes']) && is_array($item['attributes'])) {
                 foreach ($item['attributes'] as $optionId => $valueId) {
@@ -1168,8 +1384,10 @@ class shipstation_rates extends base
                     }
                     try {
                         $attr = $db->Execute(
-                            "SELECT products_attributes_length, products_attributes_width," .
-                            " products_attributes_height, options_values_weight, options_values_weight_prefix" .
+                            "SELECT " .
+                            $this->optionalSelectList(TABLE_PRODUCTS_ATTRIBUTES,
+                                $this->optionalAttributeColumns()) .
+                            ", options_values_weight, options_values_weight_prefix" .
                             " FROM " . TABLE_PRODUCTS_ATTRIBUTES .
                             " WHERE products_id = " . $pid .
                             " AND options_id = " . (int)$optionId .
@@ -1181,9 +1399,9 @@ class shipstation_rates extends base
                     if ($attr->EOF) {
                         continue;
                     }
-                    $length = max($length, (float)$attr->fields['products_attributes_length']);
-                    $width = max($width, (float)$attr->fields['products_attributes_width']);
-                    $height = max($height, (float)$attr->fields['products_attributes_height']);
+                    $length = max($length, (float)($attr->fields['products_attributes_length'] ?? 0));
+                    $width = max($width, (float)($attr->fields['products_width'] ?? 0));
+                    $height = max($height, (float)($attr->fields['products_attributes_height'] ?? 0));
                     $adj = (float)$attr->fields['options_values_weight'];
                     if ($adj != 0.0) {
                         $unitWeight += ($attr->fields['options_values_weight_prefix'] === '-') ? -$adj : $adj;
@@ -1227,17 +1445,17 @@ class shipstation_rates extends base
             $g['units'] += $units;
             $g['weight'] += $unitWeight * $units;
             $g['has_flooring'] = $g['has_flooring'] || $isFlooring;
-            if ((string)$f['products_freightquote_class'] !== '') {
+            if ((string)($f['products_freightquote_class'] ?? '') !== '') {
                 $g['freight_class'] = (string)$f['products_freightquote_class'];
             }
-            if ((string)$f['products_freightquote_nmfc'] !== '') {
+            if ((string)($f['products_freightquote_nmfc'] ?? '') !== '') {
                 $g['nmfc'] = (string)$f['products_freightquote_nmfc'];
             }
-            if ((float)$f['products_pallet_qty'] > 0) {
+            if ((float)($f['products_pallet_qty'] ?? 0) > 0) {
                 $g['pallet_qty'] = (float)$f['products_pallet_qty'];
             }
             // Free-shipping eligibility: flag 3 = never free; flooring never free.
-            $freeFlag = (int)$f['product_is_always_free_shipping'];
+            $freeFlag = (int)($f['product_is_always_free_shipping'] ?? 0);
             if ($freeFlag !== 3 && !$isFlooring && $type === 'parcel') {
                 $g['free_subtotal'] += $lineTotal;
                 $g['free_longest'] = max($g['free_longest'], $length, $width, $height);
@@ -1248,7 +1466,7 @@ class shipstation_rates extends base
                 'length' => $length, 'width' => $width, 'height' => $height,
                 'tag' => $tag, 'flooring' => $isFlooring,
             ];
-            $ownBox = (int)$f['product_ships_in_own_box'] === 1 || $unitWeight >= $maxWeight || $type === 'freight';
+            $ownBox = (int)($f['product_ships_in_own_box'] ?? 0) === 1 || $unitWeight >= $maxWeight || $type === 'freight';
             for ($i = 0; $i < $units; $i++) {
                 $unit = ['weight' => $unitWeight, 'length' => $length, 'width' => $width, 'height' => $height];
                 if ($ownBox) {
@@ -1326,6 +1544,11 @@ class shipstation_rates extends base
 
     public function v2Request(string $method, string $path, ?array $payload = null)
     {
+        // Fixed host; only internal v2 paths, never a caller-supplied URL.
+        if (!in_array(strtoupper($method), ['GET', 'POST'], true)
+            || !preg_match('#^/v2/[A-Za-z0-9/_-]+$#', $path)) {
+            return null;
+        }
         $ch = curl_init('https://api.shipstation.com' . $path);
         $headers = ['Content-Type: application/json', 'api-key: ' . $this->v2Key()];
         curl_setopt_array($ch, [
@@ -1334,6 +1557,8 @@ class shipstation_rates extends base
             CURLOPT_HTTPHEADER => $headers,
             CURLOPT_TIMEOUT => 25,
             CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
         ]);
         if ($payload !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($payload));
@@ -1467,6 +1692,8 @@ class shipstation_rates extends base
                 CURLOPT_RETURNTRANSFER => true,
                 CURLOPT_TIMEOUT => 3,
                 CURLOPT_CONNECTTIMEOUT => 2,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
             ]);
             $body = curl_exec($ch);
             $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
@@ -1711,6 +1938,7 @@ class shipstation_rates extends base
             CURLOPT_POSTFIELDS => json_encode(['textQuery' => $query, 'regionCode' => 'US']),
             CURLOPT_TIMEOUT => 5,
             CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => [
                 'Content-Type: application/json',
                 'X-Goog-Api-Key: ' . $apiKey,
@@ -1746,6 +1974,7 @@ class shipstation_rates extends base
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_TIMEOUT => 5,
             CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_HTTPHEADER => [
                 'X-Goog-Api-Key: ' . $apiKey,
                 'X-Goog-FieldMask: nationalPhoneNumber,internationalPhoneNumber',
@@ -2046,6 +2275,9 @@ class shipstation_rates extends base
 
     public function getRates(string $carrierCode, array $package, array $dest)
     {
+        if (!in_array($carrierCode, ['ups', 'fedex', 'stamps_com', 'usps'], true)) {
+            return null;
+        }
         if ($this->cfgBool('DEMO_MODE')) {
             $group = ['packages' => [$package], 'weight' => $package['weight'], 'label' => 'Store',
                       'origin' => $this->storeOrigin(), 'type' => 'parcel'];
@@ -2083,6 +2315,8 @@ class shipstation_rates extends base
             CURLOPT_USERPWD => $this->cfg('API_KEY') . ':' . $this->cfg('API_SECRET'),
             CURLOPT_TIMEOUT => 20,
             CURLOPT_CONNECTTIMEOUT => 8,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
         ]);
         $body = curl_exec($ch);
         $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
@@ -2240,15 +2474,16 @@ class shipstation_rates extends base
                 }
             }
         }
-        if ($this->zenxTablesExist()) {
+        if ($this->zenxTablesExist()
+            && in_array($carrierKey, ['ups', 'fedex', 'usps', 'freightquote'], true)) {
             global $db;
-            $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "\\'"], (string)$v);
+            $esc = fn($v) => $this->esc($v);
             $names = array_merge(array_keys($group['tags'] ?? []),
                 [(string)($group['vendor'] ?? ''), (string)($group['label'] ?? '')]);
             foreach (array_filter($names) as $name) {
                 try {
                     $row = $db->Execute(
-                        "SELECT days FROM zenx_shipping_processing WHERE tag = '" . $esc($name) . "'" .
+                        "SELECT days FROM " . $this->zenxTable('processing') . " WHERE tag = '" . $esc($name) . "'" .
                         " AND carrier IN ('" . $esc($carrierKey) . "', '')" .
                         " ORDER BY carrier DESC LIMIT 1"
                     );
@@ -2406,7 +2641,7 @@ class shipstation_rates extends base
 
         $destZip = trim((string)($order->delivery['postcode'] ?? ''));
         if ($destZip === '' && isset($_REQUEST['zone_postcode'])) {
-            $destZip = trim((string)$_REQUEST['zone_postcode']);
+            $destZip = trim($this->requestScalar($_REQUEST, 'zone_postcode'));
         }
         if ($destZip === '' && !empty($_SESSION['cart_zip_code'])) {
             $destZip = trim((string)$_SESSION['cart_zip_code']);
@@ -2422,7 +2657,8 @@ class shipstation_rates extends base
         if ($zoneId > 0 && function_exists('zen_get_zone_code')) {
             $destState = (string)zen_get_zone_code($countryId, $zoneId, '');
         }
-        if ($destState === '' && isset($_REQUEST['zone_id']) && function_exists('zen_get_zone_code')) {
+        if ($destState === '' && isset($_REQUEST['zone_id'])
+            && is_scalar($_REQUEST['zone_id']) && function_exists('zen_get_zone_code')) {
             $destState = (string)zen_get_zone_code(223, (int)$_REQUEST['zone_id'], '');
         }
         $dest = [
@@ -2433,7 +2669,8 @@ class shipstation_rates extends base
             // estimator passes it as zone_city / session cart_city.
             'city' => trim((string)($order->delivery['city'] ?? '')) !== ''
                 ? trim((string)$order->delivery['city'])
-                : trim((string)($_REQUEST['zone_city'] ?? $_SESSION['cart_city'] ?? '')),
+                : trim($this->requestScalar($_REQUEST, 'zone_city',
+                    is_scalar($_SESSION['cart_city'] ?? null) ? (string)$_SESSION['cart_city'] : '')),
             'state' => $destState,
             'country' => (string)($order->delivery['country']['iso_code_2'] ?? 'US'),
             'residential' => trim((string)($order->delivery['company'] ?? '')) === '',
@@ -2723,21 +2960,21 @@ class shipstation_rates extends base
     {
         global $db;
         $ddl = [
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_methods (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('methods') . " (
                 method_ref int NOT NULL, admin_title varchar(191) NOT NULL DEFAULT '',
                 method_title text, enabled tinyint NOT NULL DEFAULT 1,
                 PRIMARY KEY (method_ref)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_tag_methods (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('tag_methods') . " (
                 tag varchar(191) NOT NULL, method_ref int NOT NULL,
                 PRIMARY KEY (tag, method_ref), KEY idx_method (method_ref)
                 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_regions (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('regions') . " (
                 id int NOT NULL AUTO_INCREMENT, method_ref int NOT NULL,
                 region int NOT NULL DEFAULT 1, region_title varchar(191) NOT NULL DEFAULT '',
                 countries_postcodes text, table_of_rates text, address varchar(255) NOT NULL DEFAULT '',
                 PRIMARY KEY (id), KEY idx_method (method_ref)
                 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_carrier_configs (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('carrier_configs') . " (
                 id int NOT NULL AUTO_INCREMENT, method_ref int NOT NULL,
                 carrier varchar(20) NOT NULL, services varchar(255) NOT NULL DEFAULT '',
                 processing_days int NOT NULL DEFAULT 0,
@@ -2747,17 +2984,17 @@ class shipstation_rates extends base
                 source_postcode varchar(20) NOT NULL DEFAULT '',
                 PRIMARY KEY (id), UNIQUE KEY idx_method_carrier (method_ref, carrier)
                 ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_origins (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('origins') . " (
                 tag varchar(191) NOT NULL, name varchar(191) NOT NULL DEFAULT '',
                 address varchar(191) NOT NULL DEFAULT '', city varchar(100) NOT NULL DEFAULT '',
                 state varchar(10) NOT NULL DEFAULT '', postcode varchar(20) NOT NULL DEFAULT '',
                 source varchar(191) NOT NULL DEFAULT '',
                 PRIMARY KEY (tag)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_processing (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('processing') . " (
                 tag varchar(191) NOT NULL, carrier varchar(20) NOT NULL DEFAULT '',
                 days int NOT NULL DEFAULT 0,
                 PRIMARY KEY (tag, carrier)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
-            "CREATE TABLE IF NOT EXISTS zenx_shipping_boxes (
+            "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('boxes') . " (
                 id int NOT NULL AUTO_INCREMENT, title varchar(100) NOT NULL DEFAULT '',
                 length decimal(8,2) NOT NULL DEFAULT 0, width decimal(8,2) NOT NULL DEFAULT 0,
                 height decimal(8,2) NOT NULL DEFAULT 0, weight decimal(8,2) NOT NULL DEFAULT 0,
@@ -2781,7 +3018,7 @@ class shipstation_rates extends base
                   'origins', 'processing', 'boxes'] as $name) {
             $counts[$name] = 0;
             try {
-                $row = $db->Execute("SELECT COUNT(*) AS c FROM zenx_shipping_" . $name);
+                $row = $db->Execute("SELECT COUNT(*) AS c FROM " . $this->zenxTable($name));
                 if (!$row->EOF) {
                     $counts[$name] = (int)$row->fields['c'];
                 }
@@ -2805,39 +3042,74 @@ class shipstation_rates extends base
     {
         global $db;
         $this->createZenxTables();
-        $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "''"], (string)$v);
+        $esc = fn($v) => $this->esc($v);
         $counts = ['methods' => 0, 'tag_methods' => 0, 'regions' => 0,
             'carrier_configs' => 0, 'origins' => 0, 'processing' => 0,
             'boxes' => 0, 'pickup_addresses' => 0, 'maps_key' => 0,
             'legacy_found' => 0];
-        $hasLegacy = false;
-        try {
-            $row = $db->Execute("SELECT COUNT(*) AS c FROM information_schema.TABLES"
-                . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME LIKE 'advshipper\\_%'");
-            $hasLegacy = !$row->EOF && (int)$row->fields['c'] > 0;
-        } catch (Throwable $e) {
+        // Legacy tables may be prefixed or unprefixed; every table
+        // and column is checked before use, and zenX data is only
+        // cleared once the required legacy tables/columns are
+        // confirmed present (a partial legacy install must not wipe
+        // existing zenX setup).
+        $legacy = [];
+        foreach (['advshipper_method_configs', 'advshipper_method_admin_titles',
+                  'advshipper_method_titles',
+                  'advshipper_method_custom_product_field_values',
+                  'advshipper_region_configs', 'advshipper_region_titles',
+                  'advshipper_region_ups_configs', 'advshipper_region_fedex_configs',
+                  'advshipper_region_usps_configs',
+                  'advshipper_region_freightquote_configs',
+                  'advshipper_boxes_manager'] as $base) {
+            $legacy[$base] = $this->legacyTable($base);
         }
-        if (!$hasLegacy) {
-            return $counts;
+        $required = [
+            'advshipper_method_configs' => ['method', 'enabled'],
+            'advshipper_method_custom_product_field_values' => ['field_value', 'method'],
+            'advshipper_region_configs' => ['method', 'region',
+                'countries_postcodes', 'table_of_rates'],
+        ];
+        foreach ($required as $base => $columns) {
+            if ($legacy[$base] === null) {
+                return $counts;
+            }
+            foreach ($columns as $column) {
+                if (!$this->columnExists($legacy[$base], $column)) {
+                    return $counts;
+                }
+            }
         }
+        $hasColumn = fn($base, $column) => $legacy[$base] !== null
+            && $this->columnExists($legacy[$base], $column);
         $counts['legacy_found'] = 1;
         foreach (['methods', 'tag_methods', 'regions', 'carrier_configs',
                   'origins', 'processing', 'boxes'] as $name) {
-            $db->Execute("DELETE FROM zenx_shipping_" . $name);
+            $db->Execute("DELETE FROM " . $this->zenxTable($name));
         }
-        // Methods + titles + enabled.
+        // Methods + titles + enabled (title tables optional).
+        $adminTitleSelect = $hasColumn('advshipper_method_admin_titles', 'title')
+            && $hasColumn('advshipper_method_admin_titles', 'method')
+            ? 'at.title AS admin_title' : "'' AS admin_title";
+        $adminTitleJoin = $adminTitleSelect !== "'' AS admin_title"
+            ? " LEFT JOIN " . $legacy['advshipper_method_admin_titles']
+                . " at ON at.method = mc.method" : '';
+        $methodTitleSelect = $hasColumn('advshipper_method_titles', 'title')
+            && $hasColumn('advshipper_method_titles', 'method')
+            ? 'mt.title AS method_title' : "'' AS method_title";
+        $methodTitleJoin = $methodTitleSelect !== "'' AS method_title"
+            ? " LEFT JOIN " . $legacy['advshipper_method_titles']
+                . " mt ON mt.method = mc.method" : '';
         $rows = $db->Execute(
-            "SELECT mc.method, mc.enabled, at.title AS admin_title, mt.title AS method_title" .
-            " FROM advshipper_method_configs mc" .
-            " LEFT JOIN advshipper_method_admin_titles at ON at.method = mc.method" .
-            " LEFT JOIN advshipper_method_titles mt ON mt.method = mc.method"
+            "SELECT mc.method, mc.enabled, " . $adminTitleSelect . ", " . $methodTitleSelect .
+            " FROM " . $legacy['advshipper_method_configs'] . " mc" .
+            $adminTitleJoin . $methodTitleJoin
         );
         $seenMethod = [];
         while (!$rows->EOF) {
             $ref = (int)$rows->fields['method'];
             if (!isset($seenMethod[$ref])) {
                 $seenMethod[$ref] = true;
-                $db->Execute("INSERT INTO zenx_shipping_methods (method_ref, admin_title, method_title, enabled)"
+                $db->Execute("INSERT INTO " . $this->zenxTable('methods') . " (method_ref, admin_title, method_title, enabled)"
                     . " VALUES (" . $ref . ", '" . $esc($this->canonicalKey((string)($rows->fields['admin_title'] ?? ''))) . "', '"
                     . $esc((string)($rows->fields['method_title'] ?? '')) . "', "
                     . ((int)$rows->fields['enabled'] === 1 ? 1 : 0) . ")");
@@ -2846,23 +3118,31 @@ class shipstation_rates extends base
             $rows->MoveNext();
         }
         // Tag -> method mapping.
-        $rows = $db->Execute("SELECT DISTINCT field_value, method FROM advshipper_method_custom_product_field_values"
+        $rows = $db->Execute("SELECT DISTINCT field_value, method FROM "
+            . $legacy['advshipper_method_custom_product_field_values']
             . " WHERE field_value <> ''");
         while (!$rows->EOF) {
-            $db->Execute("INSERT IGNORE INTO zenx_shipping_tag_methods (tag, method_ref) VALUES ('"
+            $db->Execute("INSERT IGNORE INTO " . $this->zenxTable('tag_methods') . " (tag, method_ref) VALUES ('"
                 . $esc(trim((string)$rows->fields['field_value'])) . "', "
                 . (int)$rows->fields['method'] . ")");
             $counts['tag_methods']++;
             $rows->MoveNext();
         }
         // Regions (postcode lists + rate tables + region titles).
+        $regionTitleSelect = $hasColumn('advshipper_region_titles', 'title')
+            && $hasColumn('advshipper_region_titles', 'method')
+            && $hasColumn('advshipper_region_titles', 'region')
+            ? 'rt.title AS region_title' : "'' AS region_title";
+        $regionTitleJoin = $regionTitleSelect !== "'' AS region_title"
+            ? " LEFT JOIN " . $legacy['advshipper_region_titles']
+                . " rt ON rt.method = rc.method AND rt.region = rc.region" : '';
         $rows = $db->Execute(
-            "SELECT rc.method, rc.region, rc.countries_postcodes, rc.table_of_rates, rt.title AS region_title" .
-            " FROM advshipper_region_configs rc" .
-            " LEFT JOIN advshipper_region_titles rt ON rt.method = rc.method AND rt.region = rc.region"
+            "SELECT rc.method, rc.region, rc.countries_postcodes, rc.table_of_rates, "
+            . $regionTitleSelect .
+            " FROM " . $legacy['advshipper_region_configs'] . " rc" . $regionTitleJoin
         );
         while (!$rows->EOF) {
-            $db->Execute("INSERT INTO zenx_shipping_regions"
+            $db->Execute("INSERT INTO " . $this->zenxTable('regions')
                 . " (method_ref, region, region_title, countries_postcodes, table_of_rates) VALUES ("
                 . (int)$rows->fields['method'] . ", " . (int)$rows->fields['region'] . ", '"
                 . $esc($this->canonicalKey((string)($rows->fields['region_title'] ?? ''))) . "', '"
@@ -2895,17 +3175,34 @@ class shipstation_rates extends base
                 'delay' => 'freightquote_shipping_days_delay', 'flags' => []],
         ];
         foreach ($flagMaps as $carrier => $map) {
-            $sourceCols = $carrier === 'usps'
-                ? "'' AS source_address, '' AS source_city, '' AS source_state, source_postcode"
-                : 'source_address, source_city, source_state, source_postcode';
-            $cols = 'method, ' . $sourceCols . ', '
-                . $map['delay'] . ' AS delay_days'
-                . ($map['flags'] !== [] ? ', ' . implode(', ', array_keys($map['flags'])) : '');
-            try {
-                $rows = $db->Execute("SELECT $cols FROM {$map['table']}");
-            } catch (Throwable $e) {
+            $table = $legacy[$map['table']] ?? null;
+            if ($table === null || !$this->columnExists($table, 'method')) {
                 continue;
             }
+            $colOrDefault = function ($column, $default) use ($table) {
+                return $this->columnExists($table, $column)
+                    ? $column : $default . ' AS ' . $column;
+            };
+            $sourceCols = $carrier === 'usps'
+                ? "'' AS source_address, '' AS source_city, '' AS source_state, "
+                    . $colOrDefault('source_postcode', "''")
+                : implode(', ', [
+                    $colOrDefault('source_address', "''"),
+                    $colOrDefault('source_city', "''"),
+                    $colOrDefault('source_state', "''"),
+                    $colOrDefault('source_postcode', "''"),
+                ]);
+            $flagCols = [];
+            foreach (array_keys($map['flags']) as $flagColumn) {
+                $flagCols[] = $colOrDefault($flagColumn, '0');
+            }
+            $cols = 'method, ' . $sourceCols . ', '
+                . $colOrDefault($map['delay'], '0') . ' AS delay_days'
+                . ($flagCols !== [] ? ', ' . implode(', ', $flagCols) : '');
+            // delay alias: colOrDefault may already alias; normalize.
+            $cols = str_replace(' AS ' . $map['delay'] . ' AS delay_days',
+                ' AS delay_days', $cols);
+            $rows = $db->Execute("SELECT " . $cols . " FROM " . $table);
             while (!$rows->EOF) {
                 $services = [];
                 foreach ($map['flags'] as $col => $code) {
@@ -2913,7 +3210,7 @@ class shipstation_rates extends base
                         $services[] = $code;
                     }
                 }
-                $db->Execute("INSERT INTO zenx_shipping_carrier_configs"
+                $db->Execute("INSERT INTO " . $this->zenxTable('carrier_configs')
                     . " (method_ref, carrier, services, processing_days, source_address, source_city, source_state, source_postcode)"
                     . " VALUES (" . (int)$rows->fields['method'] . ", '" . $carrier . "', '"
                     . $esc(implode(',', $services)) . "', " . (int)($rows->fields['delay_days'] ?? 0) . ", '"
@@ -2929,25 +3226,34 @@ class shipstation_rates extends base
                 $rows->MoveNext();
             }
         }
-        // Boxes / packer data.
-        try {
-            $rows = $db->Execute("SELECT title, length, width, height, weight, volume, box_type, status"
-                . " FROM advshipper_boxes_manager");
+        // Boxes / packer data (optional table/columns).
+        $boxesTable = $legacy['advshipper_boxes_manager'];
+        if ($boxesTable !== null) {
+            $boxSelect = [];
+            foreach (['title' => "''", 'length' => '0', 'width' => '0',
+                      'height' => '0', 'weight' => '0', 'volume' => '0',
+                      'box_type' => "'custom_box'", 'status' => '1'] as $column => $default) {
+                $boxSelect[] = $this->columnExists($boxesTable, $column)
+                    ? $column : $default . ' AS ' . $column;
+            }
+            $rows = $db->Execute("SELECT " . implode(', ', $boxSelect)
+                . " FROM " . $boxesTable);
             while (!$rows->EOF) {
                 $f = $rows->fields;
-                $db->Execute("INSERT INTO zenx_shipping_boxes (title, length, width, height, weight, volume, box_type, status)"
-                    . " VALUES ('" . $esc((string)$f['title']) . "', " . (float)$f['length'] . ", "
-                    . (float)$f['width'] . ", " . (float)$f['height'] . ", " . (float)$f['weight'] . ", "
-                    . (float)$f['volume'] . ", '" . $esc((string)$f['box_type']) . "', "
-                    . ((int)$f['status'] === 1 ? 1 : 0) . ")");
+                $db->Execute("INSERT INTO " . $this->zenxTable('boxes') . " (title, length, width, height, weight, volume, box_type, status)"
+                    . " VALUES ('" . $esc((string)($f['title'] ?? '')) . "', " . (float)($f['length'] ?? 0) . ", "
+                    . (float)($f['width'] ?? 0) . ", " . (float)($f['height'] ?? 0) . ", " . (float)($f['weight'] ?? 0) . ", "
+                    . (float)($f['volume'] ?? 0) . ", '" . $esc((string)($f['box_type'] ?? 'custom_box')) . "', "
+                    . ((int)($f['status'] ?? 1) === 1 ? 1 : 0) . ")");
                 $counts['boxes']++;
                 $rows->MoveNext();
             }
-        } catch (Throwable $e) {
         }
         // Terminal maps key -> zenX-owned config (never displayed).
-        try {
-            $row = $db->Execute("SELECT freightquote_maps_api_key AS k FROM advshipper_region_freightquote_configs"
+        $freightLegacy = $legacy['advshipper_region_freightquote_configs'];
+        if ($freightLegacy !== null
+            && $this->columnExists($freightLegacy, 'freightquote_maps_api_key')) {
+            $row = $db->Execute("SELECT freightquote_maps_api_key AS k FROM " . $freightLegacy
                 . " WHERE freightquote_maps_api_key IS NOT NULL AND freightquote_maps_api_key <> '' LIMIT 1");
             if (!$row->EOF && trim((string)$row->fields['k']) !== '') {
                 $key = trim((string)$row->fields['k']);
@@ -2966,26 +3272,24 @@ class shipstation_rates extends base
                 }
                 $counts['maps_key'] = 1;
             }
-        } catch (Throwable $e) {
         }
         // Origins for every tag: saved map first, then carrier-config
         // source scoring (same rules quoting used before), then store.
         $store = $this->storeOrigin();
         $originMap = json_decode($this->cfg('ORIGIN_MAP'), true);
         $tags = [];
-        $rows = $db->Execute("SELECT DISTINCT tag FROM zenx_shipping_tag_methods");
+        $rows = $db->Execute("SELECT DISTINCT tag FROM " . $this->zenxTable('tag_methods'));
         while (!$rows->EOF) {
             $tags[] = (string)$rows->fields['tag'];
             $rows->MoveNext();
         }
-        try {
+        if ($this->columnExists(TABLE_PRODUCTS, 'Shipping')) {
             $rows = $db->Execute("SELECT DISTINCT Shipping FROM " . TABLE_PRODUCTS
                 . " WHERE Shipping <> '' AND Shipping IS NOT NULL");
             while (!$rows->EOF) {
                 $tags[] = trim((string)$rows->fields['Shipping']);
                 $rows->MoveNext();
             }
-        } catch (Throwable $e) {
         }
         foreach (array_unique(array_filter($tags)) as $tag) {
             $origin = null;
@@ -3020,7 +3324,7 @@ class shipstation_rates extends base
                         'source' => 'Store fallback — no vendor origin on file, verify'];
                 }
             }
-            $db->Execute("INSERT INTO zenx_shipping_origins (tag, name, address, city, state, postcode, source)"
+            $db->Execute("INSERT INTO " . $this->zenxTable('origins') . " (tag, name, address, city, state, postcode, source)"
                 . " VALUES ('" . $esc($tag) . "', '" . $esc($this->canonicalKey((string)$origin['name'])) . "', '"
                 . $esc((string)($origin['address'] ?? '')) . "', '" . $esc((string)($origin['city'] ?? '')) . "', '"
                 . $esc(strtoupper((string)($origin['state'] ?? ''))) . "', '"
@@ -3032,14 +3336,14 @@ class shipstation_rates extends base
         // Processing days per tag/carrier from carrier configs + map.
         $rows = $db->Execute(
             "SELECT tm.tag, cc.carrier, MAX(cc.processing_days) AS days" .
-            " FROM zenx_shipping_tag_methods tm" .
-            " JOIN zenx_shipping_carrier_configs cc ON cc.method_ref = tm.method_ref" .
+            " FROM " . $this->zenxTable('tag_methods') . " tm" .
+            " JOIN " . $this->zenxTable('carrier_configs') . " cc ON cc.method_ref = tm.method_ref" .
             " GROUP BY tm.tag, cc.carrier"
         );
         while (!$rows->EOF) {
             $carrier = (string)$rows->fields['carrier'] === 'freight'
                 ? 'freightquote' : (string)$rows->fields['carrier'];
-            $db->Execute("INSERT INTO zenx_shipping_processing (tag, carrier, days) VALUES ('"
+            $db->Execute("INSERT INTO " . $this->zenxTable('processing') . " (tag, carrier, days) VALUES ('"
                 . $esc((string)$rows->fields['tag']) . "', '" . $esc($carrier) . "', "
                 . (int)$rows->fields['days'] . ")"
                 . " ON DUPLICATE KEY UPDATE days = VALUES(days)");
@@ -3053,7 +3357,7 @@ class shipstation_rates extends base
                     continue;
                 }
                 $parts = explode(':', (string)$k, 2);
-                $db->Execute("INSERT INTO zenx_shipping_processing (tag, carrier, days) VALUES ('"
+                $db->Execute("INSERT INTO " . $this->zenxTable('processing') . " (tag, carrier, days) VALUES ('"
                     . $esc(trim($parts[0])) . "', '" . $esc(trim($parts[1] ?? '')) . "', " . (int)$v . ")"
                     . " ON DUPLICATE KEY UPDATE days = VALUES(days)");
                 $counts['processing']++;
@@ -3063,7 +3367,7 @@ class shipstation_rates extends base
         $pickupMap = json_decode($this->cfg('PICKUP_ADDRESSES'), true);
         $rows = $db->Execute(
             "SELECT r.id, r.region_title, m.admin_title, m.method_title" .
-            " FROM zenx_shipping_regions r JOIN zenx_shipping_methods m ON m.method_ref = r.method_ref" .
+            " FROM " . $this->zenxTable('regions') . " r JOIN " . $this->zenxTable('methods') . " m ON m.method_ref = r.method_ref" .
             " WHERE m.admin_title LIKE 'Vendor Pickup%' OR m.admin_title LIKE '% - Local'"
         );
         $regionRows = [];
@@ -3093,7 +3397,7 @@ class shipstation_rates extends base
                 }
             }
             if ($address !== '') {
-                $db->Execute("UPDATE zenx_shipping_regions SET address = '" . $esc($address) . "'"
+                $db->Execute("UPDATE " . $this->zenxTable('regions') . " SET address = '" . $esc($address) . "'"
                     . " WHERE id = " . (int)$f['id']);
                 $counts['pickup_addresses']++;
             }
@@ -3121,7 +3425,7 @@ class shipstation_rates extends base
         global $db;
         try {
             $rows = $db->Execute("SELECT title, length, width, height, weight, volume"
-                . " FROM zenx_shipping_boxes WHERE status = 1 AND length > 0"
+                . " FROM " . $this->zenxTable('boxes') . " WHERE status = 1 AND length > 0"
                 . " ORDER BY volume ASC, length ASC");
             while (!$rows->EOF) {
                 $this->_boxes[] = $rows->fields;
@@ -3239,6 +3543,8 @@ class shipstation_rates extends base
             ['USE_VENDOR_ORIGINS', 'Vendor Ship-From Origins', 'True',
                 'Use the zenX-owned vendor ship-from origins for each Shipping tag (Tools > zenX Shipping). Saved origins below override these.',
                 "zen_cfg_select_option(array('True', 'False'), "],
+            ['ORIGIN_EXCLUDED_METHOD_REFS', 'Origin-Excluded Method Refs (advanced, optional)', '',
+                'Comma-separated carrier-rule method refs that must never define a vendor ship-from origin (store-stock methods are already excluded by their "Stock" title). Blank for most stores.', ''],
             ['ORIGIN_MAP', 'Vendor Ship-From Origins', '',
                 'Where each vendor ships from. Add and edit these with the buttons in Tools > zenX Shipping > Vendor ship-from origins — no text to type here.',
                 "zen_cfg_jns_managed_map('jns-vendor-origins', 'Vendor ship-from origins', "],
@@ -3251,8 +3557,12 @@ class shipstation_rates extends base
             ['WAREHOUSE_ID', 'ShipStation Warehouse ID (optional)', '',
                 'v2 warehouse_id for the store ship-from location. Blank = send the store address above.', ''],
             ['FLOORING_RULE', 'Flooring Carton Rule', 'True',
-                'Flooring 3 cartons or less = call for shipping (no online quote); over 3 cartons = freight only. POS/admin exempt.',
+                'Flooring 3 cartons or less = call for shipping (no online quote); over 3 cartons = freight only. POS/admin exempt. Turn off if you do not sell flooring by the carton.',
                 "zen_cfg_select_option(array('True', 'False'), "],
+            ['FLOORING_CATEGORY_IDS', 'Flooring Category IDs (optional)', '',
+                'Comma-separated category IDs whose tree counts as flooring for the carton rule, e.g. 9. Blank = any category named "Flooring". Set this if your flooring category has another name.', ''],
+            ['MOLDING_CATEGORY_IDS', 'Molding Category IDs (optional)', '',
+                'Comma-separated category IDs whose tree counts as moldings (excluded from the flooring carton count), e.g. 4402. Blank = any category named "Moldings".', ''],
             ['FREE_SHIPPING', 'Free Shipping Rule', 'True',
                 'Free shipping when the eligible tools/supplies subtotal passes the threshold. No weight limit — only the never-free product flag and the longest-side limit below stop it.',
                 "zen_cfg_select_option(array('True', 'False'), "],
@@ -3294,6 +3604,7 @@ class shipstation_rates extends base
     {
         global $db;
         $this->createZenxTables();
+        $this->ensureShippingColumns();
         $sort = 0;
         foreach ($this->settings() as [$suffix, $title, $default, $description, $setFunction]) {
             $key = 'MODULE_SHIPPING_SHIPSTATION_RATES_' . $suffix;
@@ -3322,6 +3633,22 @@ class shipstation_rates extends base
     public function remove(): void
     {
         global $db;
+        // Settings (credentials included) go; zenX tables and
+        // product shipping columns/data are retained (see README).
+        $installed = $db->Execute(
+            "SELECT configuration_value FROM " . TABLE_CONFIGURATION .
+            " WHERE configuration_key = 'MODULE_SHIPPING_INSTALLED' LIMIT 1"
+        );
+        if (!$installed->EOF) {
+            $list = array_filter(array_map('trim',
+                explode(';', (string)$installed->fields['configuration_value'])));
+            $list = array_values(array_diff($list, ['shipstation_rates.php']));
+            $db->Execute(
+                "UPDATE " . TABLE_CONFIGURATION .
+                " SET configuration_value = '" . $this->esc(implode(';', $list)) . "'" .
+                " WHERE configuration_key = 'MODULE_SHIPPING_INSTALLED'"
+            );
+        }
         $db->Execute("DELETE FROM " . TABLE_CONFIGURATION .
             " WHERE configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%'");
     }

@@ -14,7 +14,7 @@ global $db, $messageStack;
  * entry under the encoded key instead of updating the canonical one.
  */
 function jns_ssr_decode($s) {
-    $s = (string)$s;
+    $s = is_scalar($s) ? (string)$s : '';
     for ($i = 0; $i < 3; $i++) {
         $decoded = html_entity_decode($s, ENT_QUOTES, 'UTF-8');
         if ($decoded === $s) {
@@ -23,6 +23,109 @@ function jns_ssr_decode($s) {
         $s = $decoded;
     }
     return $s;
+}
+
+/** SQL-escape a string value via the Zen Cart DB layer. */
+function jns_ssr_esc($value) {
+    global $db;
+    return $db->prepare_input(is_scalar($value) ? (string)$value : '');
+}
+/** Actual table name exists? (information_schema, cached per request) */
+function jns_ssr_table_exists($table) {
+    global $db;
+    static $cache = [];
+    if (!preg_match('/^[A-Za-z0-9_]+$/', (string)$table)) {
+        return false;
+    }
+    if (!isset($cache[$table])) {
+        try {
+            $row = $db->Execute("SELECT TABLE_NAME FROM information_schema.TABLES"
+                . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
+                . jns_ssr_esc($table) . "' LIMIT 1");
+            $cache[$table] = !$row->EOF;
+        } catch (Throwable $e) {
+            $cache[$table] = false;
+        }
+    }
+    return $cache[$table];
+}
+/**
+ * Actual name of a zenX-owned table, DB_PREFIX included. Falls back
+ * to a pre-DB_PREFIX unprefixed table when only that exists, so
+ * existing data is never orphaned.
+ */
+function jns_ssr_table($suffix) {
+    $allowed = ['methods', 'tag_methods', 'regions', 'carrier_configs',
+        'origins', 'processing', 'boxes'];
+    if (!in_array($suffix, $allowed, true)) {
+        throw new InvalidArgumentException('Unknown zenX Shipping table: ' . $suffix);
+    }
+    $base = 'zenx_shipping_' . $suffix;
+    $prefix = defined('DB_PREFIX') ? (string)DB_PREFIX : '';
+    if ($prefix === '') {
+        return $base;
+    }
+    $prefixed = $prefix . $base;
+    return (jns_ssr_table_exists($prefixed) || !jns_ssr_table_exists($base))
+        ? $prefixed : $base;
+}
+/** Does $table (actual name) have $column? Cached per request. */
+function jns_ssr_column_exists($table, $column) {
+    global $db;
+    static $cache = [];
+    if (!preg_match('/^[A-Za-z0-9_]+$/', (string)$table)
+        || !preg_match('/^[A-Za-z0-9_]+$/', (string)$column)) {
+        return false;
+    }
+    $key = $table . '.' . $column;
+    if (!isset($cache[$key])) {
+        try {
+            $row = $db->Execute("SELECT COLUMN_NAME FROM information_schema.COLUMNS"
+                . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '"
+                . jns_ssr_esc($table) . "' AND COLUMN_NAME = '"
+                . jns_ssr_esc($column) . "' LIMIT 1");
+            $cache[$key] = !$row->EOF;
+        } catch (Throwable $e) {
+            $cache[$key] = false;
+        }
+    }
+    return $cache[$key];
+}
+/**
+ * Load the catalog shipping module class from wherever this plugin
+ * folder lives (encapsulated path relative to this admin file,
+ * legacy path, or any zc_plugins copy), without assuming a folder
+ * name. Returns true when the class is available.
+ */
+function jns_ssr_load_module() {
+    if (class_exists('shipstation_rates')) {
+        return true;
+    }
+    $candidates = [
+        dirname(__DIR__) . '/catalog/includes/modules/shipping/shipstation_rates.php',
+    ];
+    if (defined('DIR_FS_CATALOG')) {
+        $candidates[] = DIR_FS_CATALOG
+            . 'zc_plugins/JnsShipStationRates/v1.0.0/catalog/includes/modules/shipping/shipstation_rates.php';
+        foreach ((array)glob(DIR_FS_CATALOG
+            . 'zc_plugins/*/v*/catalog/includes/modules/shipping/shipstation_rates.php') as $found) {
+            $candidates[] = $found;
+        }
+    }
+    foreach ($candidates as $file) {
+        if (is_file($file)) {
+            require_once $file;
+            if (class_exists('shipstation_rates')) {
+                return true;
+            }
+        }
+    }
+    return class_exists('shipstation_rates');
+}
+/** Scalar POST value or default (arrays/objects become default). */
+function jns_ssr_post($key, $default = '') {
+    $value = $_POST[$key] ?? null;
+    return is_scalar($value) ? (string)$value : $default;
 }
 function jns_ssr_e($s) { return htmlspecialchars(jns_ssr_decode($s), ENT_QUOTES, 'UTF-8'); }
 /** Canonical map key: decoded, single-spaced, trimmed. */
@@ -127,7 +230,7 @@ function jns_ssr_save_map($suffix, array $map) {
 }
 /** Split "123 Main St, City, ST 12345" into fields. */
 function jns_ssr_parse_address($address) {
-    $address = trim((string)$address);
+    $address = trim(is_scalar($address) ? (string)$address : '');
     if (preg_match('/^(.*),\s*([^,]+),\s*([A-Za-z]{2})(?:\s+(\d{5}(?:-\d{4})?))?$/', $address, $m)) {
         return ['street' => trim($m[1]), 'city' => trim($m[2]),
                 'state' => strtoupper($m[3]), 'zip' => $m[4] ?? ''];
@@ -145,12 +248,15 @@ $hasCreds = jns_ssr_cfg('V2_API_KEY') !== '' || (jns_ssr_cfg('API_KEY') !== '' &
 
 $test = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!isset($_POST['securityToken'])
-        || !hash_equals((string)($_SESSION['securityToken'] ?? ''), (string)$_POST['securityToken'])) {
+    $sessionToken = is_scalar($_SESSION['securityToken'] ?? null)
+        ? (string)$_SESSION['securityToken'] : '';
+    if ($sessionToken === '' || !isset($_POST['securityToken'])
+        || !is_scalar($_POST['securityToken'])
+        || !hash_equals($sessionToken, (string)$_POST['securityToken'])) {
         $messageStack->add_session('Security token mismatch. Please try again.', 'error');
         zen_redirect(zen_href_link(FILENAME_JNS_SHIPSTATION_RATES));
     }
-    $action = (string)($_POST['jns_action'] ?? '');
+    $action = jns_ssr_post('jns_action');
     if ($action !== '') {
         $anchor = strpos($action, 'origin_') === 0 ? '#jns-vendor-origins' : '#jns-pickup-addresses';
         $fail = static function ($msg) use ($messageStack, $anchor) {
@@ -249,11 +355,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } elseif ($action === 'migrate' || $action === 'rule_save' || $action === 'rule_delete'
             || $action === 'pickup_region_save' || $action === 'processing_save'
             || $action === 'processing_delete' || $action === 'box_save' || $action === 'box_delete') {
-            $moduleFile = DIR_FS_CATALOG . 'zc_plugins/JnsShipStationRates/v1.0.0/catalog/includes/modules/shipping/shipstation_rates.php';
-            if (!class_exists('shipstation_rates') && is_file($moduleFile)) {
-                require_once $moduleFile;
-            }
-            $esc = static fn($v) => str_replace(['\\', "'"], ['\\\\', "''"], (string)$v);
+            jns_ssr_load_module();
+            $esc = static fn($v) => jns_ssr_esc($v);
             if ($action === 'migrate') {
                 if (!class_exists('shipstation_rates')) {
                     $fail('Shipping module file not found.');
@@ -271,13 +374,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $anchor = '#jns-migration';
             } elseif ($action === 'rule_save' || $action === 'rule_delete') {
-                $ref = (int)($_POST['method_ref'] ?? 0);
+                $ref = (int)jns_ssr_post('method_ref', '0');
                 if ($action === 'rule_delete') {
                     if ($ref > 0) {
-                        $db->Execute("DELETE FROM zenx_shipping_regions WHERE method_ref = " . $ref);
-                        $db->Execute("DELETE FROM zenx_shipping_carrier_configs WHERE method_ref = " . $ref);
-                        $db->Execute("DELETE FROM zenx_shipping_tag_methods WHERE method_ref = " . $ref);
-                        $db->Execute("DELETE FROM zenx_shipping_methods WHERE method_ref = " . $ref);
+                        $db->Execute("DELETE FROM " . jns_ssr_table('regions') . " WHERE method_ref = " . $ref);
+                        $db->Execute("DELETE FROM " . jns_ssr_table('carrier_configs') . " WHERE method_ref = " . $ref);
+                        $db->Execute("DELETE FROM " . jns_ssr_table('tag_methods') . " WHERE method_ref = " . $ref);
+                        $db->Execute("DELETE FROM " . jns_ssr_table('methods') . " WHERE method_ref = " . $ref);
                     }
                     $messageStack->add_session('Shipping rule deleted.', 'success');
                 } else {
@@ -289,86 +392,100 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     if ($title === '' || $tag === '') {
                         $fail('Give the rule a name and a Shipping tag.');
                     }
+                    if ($rates !== '' && !preg_match(
+                        '/^(\*|[0-9]*\.?[0-9]+)(\s*-\s*(\*|[0-9]*\.?[0-9]+))?\s*:\s*(ups|fedex|usps|freightquote)(\s*,\s*(\*|[0-9]*\.?[0-9]+)(\s*-\s*(\*|[0-9]*\.?[0-9]+))?\s*:\s*(ups|fedex|usps|freightquote))*$/i',
+                        $rates)) {
+                        $fail('Rate table needs entries like 5:usps,5-150:ups,150-*:freightquote.');
+                    }
+                    if ($postcodes !== '' && !preg_match('/^[A-Za-z0-9:,!\- ]+$/', $postcodes)) {
+                        $fail('Postcodes list has unexpected characters.');
+                    }
                     if ($ref <= 0) {
-                        $row = $db->Execute("SELECT COALESCE(MAX(method_ref), 0) + 1 AS n FROM zenx_shipping_methods");
+                        $row = $db->Execute("SELECT COALESCE(MAX(method_ref), 0) + 1 AS n FROM " . jns_ssr_table('methods'));
                         $ref = (int)$row->fields['n'];
-                        $db->Execute("INSERT INTO zenx_shipping_methods (method_ref, admin_title, method_title, enabled) VALUES ("
+                        $db->Execute("INSERT INTO " . jns_ssr_table('methods') . " (method_ref, admin_title, method_title, enabled) VALUES ("
                             . $ref . ", '" . $esc($title) . "', '', " . $enabledRule . ")");
-                        $db->Execute("INSERT INTO zenx_shipping_regions (method_ref, region, region_title, countries_postcodes, table_of_rates) VALUES ("
+                        $db->Execute("INSERT INTO " . jns_ssr_table('regions') . " (method_ref, region, region_title, countries_postcodes, table_of_rates) VALUES ("
                             . $ref . ", 1, '', '" . $esc($postcodes) . "', '" . $esc($rates) . "')");
                     } else {
-                        $db->Execute("UPDATE zenx_shipping_methods SET admin_title = '" . $esc($title)
+                        $db->Execute("UPDATE " . jns_ssr_table('methods') . " SET admin_title = '" . $esc($title)
                             . "', enabled = " . $enabledRule . " WHERE method_ref = " . $ref);
-                        $regionId = (int)($_POST['region_id'] ?? 0);
+                        $regionId = (int)jns_ssr_post('region_id', '0');
                         if ($regionId > 0) {
-                            $db->Execute("UPDATE zenx_shipping_regions SET table_of_rates = '" . $esc($rates)
+                            $db->Execute("UPDATE " . jns_ssr_table('regions') . " SET table_of_rates = '" . $esc($rates)
                                 . "', countries_postcodes = '" . $esc($postcodes) . "' WHERE id = " . $regionId);
                         }
                     }
-                    $db->Execute("INSERT IGNORE INTO zenx_shipping_tag_methods (tag, method_ref) VALUES ('"
+                    $db->Execute("INSERT IGNORE INTO " . jns_ssr_table('tag_methods') . " (tag, method_ref) VALUES ('"
                         . $esc($tag) . "', " . $ref . ")");
                     $messageStack->add_session('Shipping rule saved for ' . $tag . '.', 'success');
                 }
                 $anchor = '#jns-carrier-rules';
             } elseif ($action === 'pickup_region_save') {
-                $regionId = (int)($_POST['region_id'] ?? 0);
-                $ref = (int)($_POST['method_ref'] ?? 0);
+                $regionId = (int)jns_ssr_post('region_id', '0');
+                $ref = (int)jns_ssr_post('method_ref', '0');
                 $postcodes = jns_ssr_clean($_POST['countries_postcodes'] ?? '', 2000);
+                if ($postcodes !== '' && !preg_match('/^[A-Za-z0-9:,!\- ]+$/', $postcodes)) {
+                    $fail('Customer ZIP list has unexpected characters.');
+                }
                 $address = jns_ssr_clean($_POST['address'] ?? '', 255);
                 $enabledPickup = !empty($_POST['enabled']) ? 1 : 0;
                 if ($regionId > 0) {
-                    $db->Execute("UPDATE zenx_shipping_regions SET countries_postcodes = '" . $esc($postcodes)
+                    $db->Execute("UPDATE " . jns_ssr_table('regions') . " SET countries_postcodes = '" . $esc($postcodes)
                         . "', address = '" . $esc($address) . "' WHERE id = " . $regionId);
                 }
                 if ($ref > 0) {
-                    $db->Execute("UPDATE zenx_shipping_methods SET enabled = " . $enabledPickup
+                    $db->Execute("UPDATE " . jns_ssr_table('methods') . " SET enabled = " . $enabledPickup
                         . " WHERE method_ref = " . $ref);
                 }
                 $messageStack->add_session('Pickup warehouse saved.', 'success');
                 $anchor = '#jns-pickup-regions';
             } elseif ($action === 'processing_save' || $action === 'processing_delete') {
                 $tag = jns_ssr_clean($_POST['tag'] ?? '', 80);
-                $carrier = jns_ssr_clean($_POST['carrier'] ?? '', 20);
+                $carrier = strtolower(jns_ssr_clean($_POST['carrier'] ?? '', 20));
+                if (!in_array($carrier, ['', 'ups', 'fedex', 'usps', 'freightquote'], true)) {
+                    $fail('Pick a carrier from the list.');
+                }
                 if ($action === 'processing_delete') {
-                    $db->Execute("DELETE FROM zenx_shipping_processing WHERE tag = '" . $esc($tag)
+                    $db->Execute("DELETE FROM " . jns_ssr_table('processing') . " WHERE tag = '" . $esc($tag)
                         . "' AND carrier = '" . $esc($carrier) . "'");
                     $messageStack->add_session('Processing days removed for ' . $tag . '.', 'success');
                 } else {
-                    $days = max(0, min(30, (int)($_POST['days'] ?? 0)));
+                    $days = max(0, min(30, (int)jns_ssr_post('days', '0')));
                     if ($tag === '') {
                         $fail('Pick a Shipping tag for processing days.');
                     }
-                    $db->Execute("INSERT INTO zenx_shipping_processing (tag, carrier, days) VALUES ('"
+                    $db->Execute("INSERT INTO " . jns_ssr_table('processing') . " (tag, carrier, days) VALUES ('"
                         . $esc($tag) . "', '" . $esc($carrier) . "', " . $days . ")"
                         . " ON DUPLICATE KEY UPDATE days = VALUES(days)");
                     $messageStack->add_session('Processing days saved for ' . $tag . '.', 'success');
                 }
                 $anchor = '#jns-processing';
             } else { // box_save / box_delete
-                $boxId = (int)($_POST['box_id'] ?? 0);
+                $boxId = (int)jns_ssr_post('box_id', '0');
                 if ($action === 'box_delete') {
                     if ($boxId > 0) {
-                        $db->Execute("DELETE FROM zenx_shipping_boxes WHERE id = " . $boxId);
+                        $db->Execute("DELETE FROM " . jns_ssr_table('boxes') . " WHERE id = " . $boxId);
                     }
                     $messageStack->add_session('Box deleted.', 'success');
                 } else {
                     $title = jns_ssr_clean($_POST['title'] ?? '', 100);
-                    $length = max(0.0, (float)($_POST['length'] ?? 0));
-                    $width = max(0.0, (float)($_POST['width'] ?? 0));
-                    $height = max(0.0, (float)($_POST['height'] ?? 0));
-                    $weight = max(0.0, (float)($_POST['weight'] ?? 0));
+                    $length = max(0.0, min(1000.0, (float)jns_ssr_post('length', '0')));
+                    $width = max(0.0, min(1000.0, (float)jns_ssr_post('width', '0')));
+                    $height = max(0.0, min(1000.0, (float)jns_ssr_post('height', '0')));
+                    $weight = max(0.0, min(10000.0, (float)jns_ssr_post('weight', '0')));
                     $status = !empty($_POST['status']) ? 1 : 0;
                     if ($title === '' || $length <= 0 || $width <= 0 || $height <= 0) {
                         $fail('Box needs a name and length/width/height.');
                     }
                     $volume = $length * $width * $height;
                     if ($boxId > 0) {
-                        $db->Execute("UPDATE zenx_shipping_boxes SET title = '" . $esc($title)
+                        $db->Execute("UPDATE " . jns_ssr_table('boxes') . " SET title = '" . $esc($title)
                             . "', length = " . $length . ", width = " . $width . ", height = " . $height
                             . ", weight = " . $weight . ", volume = " . $volume . ", status = " . $status
                             . " WHERE id = " . $boxId);
                     } else {
-                        $db->Execute("INSERT INTO zenx_shipping_boxes (title, length, width, height, weight, volume, box_type, status) VALUES ('"
+                        $db->Execute("INSERT INTO " . jns_ssr_table('boxes') . " (title, length, width, height, weight, volume, box_type, status) VALUES ('"
                             . $esc($title) . "', " . $length . ", " . $width . ", " . $height . ", "
                             . $weight . ", " . $volume . ", 'custom_box', " . $status . ")");
                     }
@@ -380,39 +497,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         unset($_SESSION['jns_ssr_form']);
         zen_redirect(zen_href_link(FILENAME_JNS_SHIPSTATION_RATES) . $anchor);
     }
-    $zip = substr(preg_replace('/[^0-9]/', '', (string)($_POST['zip'] ?? '')), 0, 5);
-    $state = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', (string)($_POST['state'] ?? '')), 0, 2));
+    $zip = substr(preg_replace('/[^0-9]/', '', jns_ssr_post('zip')), 0, 5);
+    $state = strtoupper(substr(preg_replace('/[^A-Za-z]/', '', jns_ssr_post('state')), 0, 2));
     $packages = [];
-    $count = max(1, min(20, (int)($_POST['packages'] ?? 1)));
+    $count = max(1, min(20, (int)jns_ssr_post('packages', '1')));
     for ($i = 0; $i < $count; $i++) {
         $packages[] = [
-            'weight' => max(0.01, (float)($_POST['weight'] ?? 10)),
-            'length' => max(0.0, (float)($_POST['length'] ?? 0)),
-            'width' => max(0.0, (float)($_POST['width'] ?? 0)),
-            'height' => max(0.0, (float)($_POST['height'] ?? 0)),
+            'weight' => max(0.01, min(10000.0, (float)jns_ssr_post('weight', '10'))),
+            'length' => max(0.0, min(1000.0, (float)jns_ssr_post('length', '0'))),
+            'width' => max(0.0, min(1000.0, (float)jns_ssr_post('width', '0'))),
+            'height' => max(0.0, min(1000.0, (float)jns_ssr_post('height', '0'))),
         ];
     }
     // Load the shipping module class from the plugin (catalog side).
-    $moduleFile = DIR_FS_CATALOG . 'zc_plugins/JnsShipStationRates/v1.0.0/catalog/includes/modules/shipping/shipstation_rates.php';
-    if (!class_exists('shipstation_rates') && is_file($moduleFile)) {
-        require_once $moduleFile;
-    }
+    jns_ssr_load_module();
     if (class_exists('shipstation_rates') && $zip !== '') {
         $module = new shipstation_rates();
         $dest = [
             'postcode' => $zip,
-            'city' => trim((string)($_POST['city'] ?? '')),
+            'city' => trim(jns_ssr_clean(jns_ssr_post('city'), 60)),
             'state' => $state,
             'country' => 'US',
             'residential' => empty($_POST['commercial']),
             'freight_location' => isset($_POST['freight_location'])
-                ? max(0, min(4, (int)$_POST['freight_location']))
+                ? max(0, min(4, (int)jns_ssr_post('freight_location', '0')))
                 : (!empty($_POST['commercial']) ? 1 : 0),
             'freight_inside' => !empty($_POST['freight_inside']),
         ];
-        $type = ($_POST['type'] ?? 'parcel') === 'freight' ? 'freight' : 'parcel';
-        $tag = trim((string)($_POST['tag'] ?? ''));
-        $vendor = trim((string)($_POST['vendor'] ?? ''));
+        $type = jns_ssr_post('type', 'parcel') === 'freight' ? 'freight' : 'parcel';
+        $tag = jns_ssr_clean(jns_ssr_post('tag'), 80);
+        $vendor = jns_ssr_clean(jns_ssr_post('vendor'), 80);
         $origin = $tag !== '' || $vendor !== ''
             ? $module->resolveOrigin($tag, $vendor, 1, $type === 'freight')
             : $module->storeOrigin();
@@ -425,7 +539,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'weight' => array_sum(array_column($packages, 'weight')),
             'units' => count($packages),
             'subtotal' => 0, 'has_flooring' => false, 'flooring_cartons' => 0,
-            'freight_class' => trim((string)($_POST['freight_class'] ?? '50')),
+            'freight_class' => trim(jns_ssr_clean(jns_ssr_post('freight_class', '50'), 10)),
             'nmfc' => '', 'pallet_qty' => 0,
         ];
         $rules = $module->carrierRules($group, $dest);
@@ -462,10 +576,7 @@ $formFlash = $_SESSION['jns_ssr_form'] ?? [];
 unset($_SESSION['jns_ssr_form']);
 
 // Load the shipping module class (catalog side) for address/origin lookups.
-$moduleFile = DIR_FS_CATALOG . 'zc_plugins/JnsShipStationRates/v1.0.0/catalog/includes/modules/shipping/shipstation_rates.php';
-if (!class_exists('shipstation_rates') && is_file($moduleFile)) {
-    require_once $moduleFile;
-}
+jns_ssr_load_module();
 $ssrModule = ($installed && class_exists('shipstation_rates')) ? new shipstation_rates() : null;
 
 // Every enabled vendor pickup warehouse.
@@ -474,8 +585,8 @@ try {
     $rows = $db->Execute(
         "SELECT DISTINCT m.admin_title AS admin_title, rc.region_title AS region_title," .
         " m.method_title AS method_title, rc.method_ref AS method, rc.address AS region_address" .
-        " FROM zenx_shipping_methods m" .
-        " JOIN zenx_shipping_regions rc ON rc.method_ref = m.method_ref" .
+        " FROM " . jns_ssr_table('methods') . " m" .
+        " JOIN " . jns_ssr_table('regions') . " rc ON rc.method_ref = m.method_ref" .
         " WHERE m.enabled = 1" .
         " AND (m.admin_title LIKE 'Vendor Pickup%' OR m.admin_title LIKE '% - Local')" .
         " AND m.admin_title NOT LIKE 'Stock%' ORDER BY rc.region_title, m.admin_title"
@@ -498,7 +609,7 @@ try {
             $tags = [];
             try {
                 $tagRows = $db->Execute(
-                    "SELECT tag AS field_value FROM zenx_shipping_tag_methods" .
+                    "SELECT tag AS field_value FROM " . jns_ssr_table('tag_methods') .
                     " WHERE method_ref = " . (int)$f['method']);
                 while (!$tagRows->EOF) {
                     $tags[] = (string)$tagRows->fields['field_value'];
@@ -527,8 +638,12 @@ try {
 
 // Every Shipping tag in use, with its current effective ship-from origin.
 $shippingTags = [];
-foreach (["SELECT DISTINCT tag AS tag FROM zenx_shipping_tag_methods",
-          "SELECT DISTINCT Shipping AS tag FROM products WHERE Shipping <> ''"] as $sql) {
+$tagQueries = ["SELECT DISTINCT tag AS tag FROM " . jns_ssr_table('tag_methods')];
+if (jns_ssr_column_exists(TABLE_PRODUCTS, 'Shipping')) {
+    $tagQueries[] = "SELECT DISTINCT Shipping AS tag FROM " . TABLE_PRODUCTS
+        . " WHERE Shipping <> '' AND Shipping IS NOT NULL";
+}
+foreach ($tagQueries as $sql) {
     try {
         $rows = $db->Execute($sql);
         while (!$rows->EOF) {
@@ -895,9 +1010,9 @@ try {
     $rows = $db->Execute("SELECT m.method_ref, m.admin_title, m.enabled, r.id AS region_id,"
         . " r.region_title, r.countries_postcodes, r.table_of_rates,"
         . " GROUP_CONCAT(DISTINCT tm.tag ORDER BY tm.tag SEPARATOR ', ') AS tags"
-        . " FROM zenx_shipping_methods m"
-        . " LEFT JOIN zenx_shipping_regions r ON r.method_ref = m.method_ref"
-        . " LEFT JOIN zenx_shipping_tag_methods tm ON tm.method_ref = m.method_ref"
+        . " FROM " . jns_ssr_table('methods') . " m"
+        . " LEFT JOIN " . jns_ssr_table('regions') . " r ON r.method_ref = m.method_ref"
+        . " LEFT JOIN " . jns_ssr_table('tag_methods') . " tm ON tm.method_ref = m.method_ref"
         . " GROUP BY m.method_ref, m.admin_title, m.enabled, r.id, r.region_title,"
         . " r.countries_postcodes, r.table_of_rates ORDER BY m.admin_title, r.region");
     while (!$rows->EOF) { $ruleRows[] = $rows->fields; $rows->MoveNext(); }
@@ -905,19 +1020,20 @@ try {
 try {
     $rows = $db->Execute("SELECT m.method_ref, m.admin_title, m.enabled, r.id AS region_id,"
         . " r.region_title, r.countries_postcodes, r.address"
-        . " FROM zenx_shipping_methods m JOIN zenx_shipping_regions r ON r.method_ref = m.method_ref"
+        . " FROM " . jns_ssr_table('methods') . " m JOIN " . jns_ssr_table('regions') . " r ON r.method_ref = m.method_ref"
         . " WHERE m.admin_title LIKE 'Vendor Pickup%' OR m.admin_title LIKE '% - Local'"
         . " ORDER BY m.admin_title, r.region");
     while (!$rows->EOF) { $pickupRegionRows[] = $rows->fields; $rows->MoveNext(); }
 } catch (Throwable $e) {}
 try {
-    $rows = $db->Execute("SELECT tag, carrier, days FROM zenx_shipping_processing ORDER BY tag, carrier");
+    $rows = $db->Execute("SELECT tag, carrier, days FROM " . jns_ssr_table('processing') . " ORDER BY tag, carrier");
     while (!$rows->EOF) { $processingRows[] = $rows->fields; $rows->MoveNext(); }
 } catch (Throwable $e) {}
-$boxQuery = jns_ssr_clean($_GET['box_q'] ?? '', 60);
+$boxQuery = jns_ssr_clean(is_scalar($_GET['box_q'] ?? null) ? $_GET['box_q'] : '', 60);
 try {
-    $escQ = str_replace(['\\', "'"], ['\\\\', "''"], $boxQuery);
-    $rows = $db->Execute("SELECT id, title, length, width, height, weight, status FROM zenx_shipping_boxes"
+    // No LIKE wildcards from the search box; plain substring search.
+    $escQ = jns_ssr_esc(str_replace(['%', '_', '\\'], '', $boxQuery));
+    $rows = $db->Execute("SELECT id, title, length, width, height, weight, status FROM " . jns_ssr_table('boxes')
         . ($boxQuery !== '' ? " WHERE title LIKE '%" . $escQ . "%'" : "")
         . " ORDER BY volume ASC LIMIT 50");
     while (!$rows->EOF) { $boxRows[] = $rows->fields; $rows->MoveNext(); }
@@ -1122,13 +1238,13 @@ checkout does. Markup/handling from the module settings are shown separately.</p
   <div class="col-md-1"><label>Length in<br><input class="form-control" name="length" value="<?php echo jns_ssr_e($_POST['length'] ?? '8'); ?>"></label></div>
   <div class="col-md-1"><label>Width in<br><input class="form-control" name="width" value="<?php echo jns_ssr_e($_POST['width'] ?? '8'); ?>"></label></div>
   <div class="col-md-1"><label>Height in<br><input class="form-control" name="height" value="<?php echo jns_ssr_e($_POST['height'] ?? '8'); ?>"></label></div>
-  <div class="col-md-1"><label>Type<br><select class="form-control" name="type"><option value="parcel"<?php echo (($_POST['type'] ?? '') !== 'freight') ? ' selected' : ''; ?>>Parcel</option><option value="freight"<?php echo (($_POST['type'] ?? '') === 'freight') ? ' selected' : ''; ?>>Freight</option></select></label></div>
+  <div class="col-md-1"><label>Type<br><select class="form-control" name="type"><option value="parcel"<?php echo (jns_ssr_post('type') !== 'freight') ? ' selected' : ''; ?>>Parcel</option><option value="freight"<?php echo (jns_ssr_post('type') === 'freight') ? ' selected' : ''; ?>>Freight</option></select></label></div>
   <div class="col-md-2"><label>Shipping tag (origin)<br><input class="form-control" name="tag" placeholder="e.g. VendorB_Freight" value="<?php echo jns_ssr_e($_POST['tag'] ?? ''); ?>"></label></div>
   <div class="col-md-1"><label>Vendor<br><input class="form-control" name="vendor" value="<?php echo jns_ssr_e($_POST['vendor'] ?? ''); ?>"></label></div>
   <div class="col-md-1"><label>Freight class<br><input class="form-control" name="freight_class" value="<?php echo jns_ssr_e($_POST['freight_class'] ?? '50'); ?>"></label></div>
   <div class="col-md-2"><label>Freight delivery location<br><select class="form-control" name="freight_location">
 <?php foreach ([1 => 'Commercial Business (no dock)', 2 => 'Commercial with Dock', 0 => 'Residential / Home', 3 => 'Construction Site', 4 => 'Terminal Pickup'] as $locId => $locName) { ?>
-<option value="<?php echo $locId; ?>"<?php echo (int)($_POST['freight_location'] ?? 0) === $locId ? ' selected' : ''; ?>><?php echo jns_ssr_e($locName); ?></option>
+<option value="<?php echo $locId; ?>"<?php echo (int)jns_ssr_post('freight_location', '0') === $locId ? ' selected' : ''; ?>><?php echo jns_ssr_e($locName); ?></option>
 <?php } ?></select></label></div>
   <div class="col-md-1"><label><br><input type="checkbox" name="freight_inside" value="1"<?php echo !empty($_POST['freight_inside']) ? ' checked' : ''; ?>> Inside delivery (residential)</label></div>
   <div class="col-md-1"><label><br><input type="checkbox" name="commercial" value="1"<?php echo !empty($_POST['commercial']) ? ' checked' : ''; ?>> Commercial (parcel)</label></div>
