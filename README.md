@@ -1,5 +1,9 @@
 # zenX Shipping
 
+**Version:** v1.0.1. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
+**Support thread:** https://www.zen-cart.com/threads/207562
+**Source:** https://github.com/jimmieJNS/zenx-shipping
+
 > **ShipStation account required.** zenX Shipping requires a ShipStation account. Connect your carriers in ShipStation first. Classic mode uses a ShipStation API key + secret and quotes parcel only (UPS/FedEx/USPS). Version 2 uses a ShipStation v2 API key and can quote parcel + freight; freight also requires a connected freight provider in ShipStation. Demo mode shows sample rates and does not need an account.
 
 Everything through your own ShipStation account at Zen Cart checkout,
@@ -69,8 +73,8 @@ installs without existing data start empty and use Default Services.
 
 1. Back up the store database first.
 2. Upload the plugin folder so it sits at
-   `zc_plugins/JnsShipStationRates/v1.0.0/` in your Zen Cart root
-   (the zip already contains that `JnsShipStationRates/v1.0.0/`
+   `zc_plugins/JnsShipStationRates/v1.0.1/` in your Zen Cart root
+   (the zip already contains that `JnsShipStationRates/v1.0.1/`
    layout — unzip it into `zc_plugins/`), then install the plugin
    (Admin > Modules > Plugin Manager). The
    installer registers **Tools > zenX Shipping**, creates the seven
@@ -99,6 +103,14 @@ installs without existing data start empty and use Default Services.
 `products_freightquote_class`, `products_freightquote_nmfc` and
 `products_pallet_qty` on `products`, plus
 `products_attributes_length/width/height` on `products_attributes`.
+Note: `products_length/width/height`, `product_ships_in_own_box`
+and `product_is_always_free_shipping` are stock Zen Cart 2.x
+columns (already present on 2.2; the installer only adds them if a
+store is somehow missing them) — never drop them. The columns this
+plugin itself adds are `Shipping`, `vendor`, `ships_from_vendor`,
+`products_freightquote_class`, `products_freightquote_nmfc`,
+`products_pallet_qty`, `products_protect_from_freezing` and the
+three attribute dimension columns.
 Defaults are safe (no dimensions, store origin, free-shipping
 eligible, no freight class/NMFC/pallet quantity), and every read is
 guarded, so quoting also works if a column is later removed. The
@@ -120,7 +132,8 @@ author:
 1. **ZIP-to-city (api.zippopotam.us)** — when the cart estimator
    has a ZIP but no city, the ZIP is sent to `api.zippopotam.us`
    to resolve city/state so USPS/freight can quote. Setting
-   **ZIP-to-City Lookup** (on by default) turns this off; zip-only
+   **ZIP-to-City Lookup** (off by default on new installs; turn it
+   on to enable the lookup) controls this; zip-only
    estimates may then return no USPS/freight rates. Demo Mode makes
    no such call.
 2. **Google Places (Terminal Pickup)** — only when you enter a
@@ -186,20 +199,26 @@ uses it:
 ```sql
 -- Optional, only when nothing else uses these columns:
 ALTER TABLE PREFIX_products
- DROP COLUMN products_length, DROP COLUMN products_width,
- DROP COLUMN products_height, DROP COLUMN product_ships_in_own_box,
  DROP COLUMN Shipping, DROP COLUMN vendor,
  DROP COLUMN ships_from_vendor,
  DROP COLUMN products_freightquote_class,
  DROP COLUMN products_freightquote_nmfc,
- DROP COLUMN products_pallet_qty;
+ DROP COLUMN products_pallet_qty,
+ DROP COLUMN products_protect_from_freezing;
 ALTER TABLE PREFIX_products_attributes
  DROP COLUMN products_attributes_length,
  DROP COLUMN products_attributes_width,
  DROP COLUMN products_attributes_height;
 ```
 
-Do not drop `product_is_always_free_shipping` as part of this
-purge: it is a standard Zen Cart product field. This purge
+**WARNING — never drop stock Zen Cart columns.** `products_length`,
+`products_width`, `products_height`, `product_ships_in_own_box` and
+`product_is_always_free_shipping` are standard Zen Cart 2.x product
+fields that core reads and writes. They are **not** part of this
+purge. Dropping them deletes every product's dimensions and breaks
+product saves in the admin. The purge below drops only columns this
+plugin added.
+
+This purge
 permanently deletes zenX Shipping setup data; it does not delete
 Zen Cart orders, products or customers.

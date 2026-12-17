@@ -84,7 +84,7 @@
  * optional outbound lookups besides ShipStation, both disclosed in
  * README/INSTRUCTIONS: (1) when the cart estimator has a ZIP but no
  * city, the ZIP is sent to api.zippopotam.us to resolve city/state
- * (ZIP_CITY_LOOKUP setting, on by default, can be turned off);
+ * (ZIP_CITY_LOOKUP setting, off by default on new installs, opt-in);
  * (2) Terminal Pickup freight lookups send a carrier-terminal
  * search near the customer ZIP to Google Places, only when a
  * Google Places API Key is entered in settings (blank = no lookup,
@@ -311,6 +311,7 @@ class zenxshipping extends base
             'products_freightquote_class' => ["''", "varchar(10) NOT NULL DEFAULT ''"],
             'products_freightquote_nmfc' => ["''", "varchar(32) NOT NULL DEFAULT ''"],
             'products_pallet_qty' => ['0', "decimal(10,2) NOT NULL DEFAULT 0"],
+            'products_protect_from_freezing' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
         ];
     }
 
@@ -1205,7 +1206,7 @@ class zenxshipping extends base
             . ' border-radius:.75rem; padding:12px 14px; box-sizing:border-box;">'
             . '<label for="jns-freight-location-select" style="font-size:12px; font-weight:700;'
             . ' letter-spacing:.04em; text-transform:uppercase; color:var(--jns-navy,#17365d);'
-            . ' display:block; margin-bottom:8px;">🚚 Select your delivery location type</label>'
+            . ' display:block; margin-bottom:8px;">Select your delivery location type</label>'
             // No name attribute: option values are re-rate URLs, and a
             // named select inside the checkout form would post the URL
             // as freightquote_delivery_location (casting to 0).
@@ -1235,13 +1236,13 @@ class zenxshipping extends base
                 . '<span style="font-size:12px; font-weight:700; color:var(--jns-navy,#17365d); line-height:1.4;">'
                 // No "Terminal Pickup" label inside the box — the
                 // dropdown right above it already says that.
-                . (!empty($terminal['carrier']) ? '📍 ' . $esc($terminal['carrier']) . '<br>' : '📍 ')
+                . (!empty($terminal['carrier']) ? '' . $esc($terminal['carrier']) . '<br>' : '')
                 . '<span style="font-weight:normal; color:#555555;">'
                 // Address + phone only — no terminal business name
                 // (the carrier is already named on the line above).
                 . $esc($terminal['address'])
                 . (!empty($terminal['phone'])
-                    ? '<br>☎ Phone: ' . $esc($terminal['phone']) : '')
+                    ? '<br>Phone: ' . $esc($terminal['phone']) : '')
                 . '<br><span style="color:#c0392b;">* Bring photo ID and your order confirmation for terminal pickup.</span>'
                 . '</span></span></div>';
         }
@@ -1261,7 +1262,7 @@ class zenxshipping extends base
                 . ' style="width:18px; height:18px; margin-top:2px; flex-shrink:0;'
                 . ' accent-color:var(--jns-blue,#1f6fb2); cursor:pointer;">'
                 . '<span style="font-size:12px; font-weight:700; color:var(--jns-navy,#17365d); line-height:1.4;">'
-                . '📦 OPTIONAL: Do you require Inside Delivery?<br>'
+                . 'OPTIONAL: Do you require Inside Delivery?<br>'
                 . '<span style="font-weight:normal; color:#555555;">'
                 . 'Check this if the driver needs to bring the pallet inside your garage/doorway.'
                 . '<br><span style="color:#c0392b;">* Accessorial surcharges apply.</span>'
@@ -1328,7 +1329,7 @@ class zenxshipping extends base
     public function flooringCartonInfo(array $products): array
     {
         global $db;
-        $info = ['cartons' => 0, 'indexes' => []];
+        $info = ['cartons' => 0, 'indexes' => [], 'molding_indexes' => []];
         if (!$this->cfgBool('FLOORING_RULE', true)
             || (defined('IS_ADMIN_FLAG') && IS_ADMIN_FLAG === true)
             || isset($_SESSION['POStoken'])) {
@@ -1345,7 +1346,8 @@ class zenxshipping extends base
         }
         $rows = [];
         $res = $db->Execute(
-            "SELECT products_id, master_categories_id, products_quantity_order_min FROM " . TABLE_PRODUCTS .
+            "SELECT products_id, master_categories_id, products_quantity_order_min, " .
+            "product_is_always_free_shipping, products_virtual FROM " . TABLE_PRODUCTS .
             " WHERE products_id IN (" . implode(',', array_unique($ids)) . ")"
         );
         while (!$res->EOF) {
@@ -1380,6 +1382,12 @@ class zenxshipping extends base
             if ($pid <= 0 || !isset($rows[$pid])) {
                 continue;
             }
+            // Always-free (flag 1) / virtual lines ship free with no
+            // carton math: they never count toward the flooring rule.
+            if ((int)($rows[$pid]['product_is_always_free_shipping'] ?? 0) === 1
+                || (int)($rows[$pid]['products_virtual'] ?? 0) === 1) {
+                continue;
+            }
             $cat = (int)$rows[$pid]['master_categories_id'];
             $isFlooring = false;
             $isMolding = false;
@@ -1390,12 +1398,22 @@ class zenxshipping extends base
                     : (($names[$cat] ?? '') === 'flooring')) {
                     $isFlooring = true;
                 }
-                if ($moldingCatIds !== []
-                    ? in_array($cat, $moldingCatIds, true)
-                    : (($names[$cat] ?? '') === 'moldings')) {
+                // Moldings: configured tree OR any collection
+                // "Moldings" / "<Collection> Moldings" category.
+                // (Configured IDs alone missed collection moldings
+                // such as "Momentum Moldings", which then counted
+                // as flooring cartons and hit the call-only rule.)
+                $catName = $names[$cat] ?? '';
+                if (in_array($cat, $moldingCatIds, true)
+                    || $catName === 'moldings' || $catName === 'molding'
+                    || str_ends_with($catName, ' moldings')
+                    || str_ends_with($catName, ' molding')) {
                     $isMolding = true;
                 }
                 $cat = $parents[$cat] ?? 0;
+            }
+            if ($isMolding) {
+                $info['molding_indexes'][(int)$pi] = true;
             }
             if (!$isFlooring || $isMolding) {
                 continue;
@@ -1431,6 +1449,7 @@ class zenxshipping extends base
         $maxWeight = max(1.0, (float)$this->cfg('MAX_PACKAGE_WEIGHT', '70'));
         $tare = max(0.0, (float)$this->cfg('PACKAGE_TARE_LBS', '0.5'));
         $groups = [];
+        $alwaysFree = [];
 
         foreach ($products as $pi => $item) {
             $pid = (int)($item['id'] ?? 0);
@@ -1440,7 +1459,7 @@ class zenxshipping extends base
             // Optional columns are defaulted when absent (vanilla
             // store): see optionalProductColumns().
             $row = $db->Execute(
-                "SELECT products_model, products_weight, products_quantity_order_min, " .
+                "SELECT products_model, products_weight, products_quantity_order_min, products_virtual, " .
                 $this->optionalSelectList(TABLE_PRODUCTS, $this->optionalProductColumns()) .
                 " FROM " . TABLE_PRODUCTS . " WHERE products_id = " . $pid . " LIMIT 1"
             );
@@ -1448,9 +1467,25 @@ class zenxshipping extends base
                 continue;
             }
             $f = $row->fields;
+            // Always Free Shipping (flag 1) and virtual products:
+            // no grouping, packaging, weight or threshold math at
+            // all — the line simply ships free (quote() titles it
+            // "This item ships free"). The rest of the cart rates
+            // normally without this line's weight or subtotal.
+            if ((int)($f['product_is_always_free_shipping'] ?? 0) === 1
+                || (int)($f['products_virtual'] ?? 0) === 1) {
+                $alwaysFree[] = [
+                    'pid' => $pid,
+                    'model' => (string)($f['products_model'] ?? ''),
+                    'quantity' => (float)($item['quantity'] ?? 1),
+                    'virtual' => (int)($f['products_virtual'] ?? 0) === 1,
+                ];
+                continue;
+            }
             $tag = trim((string)($f['Shipping'] ?? ''));
             $vendor = trim((string)($f['vendor'] ?? ''));
             $isFlooring = isset($flooring['indexes'][(int)$pi]);
+            $isMolding = isset($flooring['molding_indexes'][(int)$pi]);
             $freightTag = stripos($tag, 'freight') !== false;
             $origin = $this->resolveOrigin($tag, $vendor, (int)($f['ships_from_vendor'] ?? 0), $freightTag || $isFlooring);
 
@@ -1529,6 +1564,9 @@ class zenxshipping extends base
                     'free_subtotal' => 0.0,
                     'free_longest' => 0.0,
                     'has_flooring' => false,
+                    'has_molding' => false,
+                    'vendor_origin' => false,
+                    'protect_from_freezing' => false,
                 ];
             }
             $g = &$groups[$key];
@@ -1537,6 +1575,12 @@ class zenxshipping extends base
             $g['units'] += $units;
             $g['weight'] += $unitWeight * $units;
             $g['has_flooring'] = $g['has_flooring'] || $isFlooring;
+            $g['has_molding'] = $g['has_molding'] || $isMolding;
+            // Vendor-origin: carrier must collect at the vendor,
+            // not at the store (pickup fee applies to moldings).
+            $g['vendor_origin'] = $g['vendor_origin']
+                || (int)($f['ships_from_vendor'] ?? 0) === 1
+                || (string)($origin['postcode'] ?? '') !== (string)$this->cfg('ORIGIN_POSTCODE');
             if ((string)($f['products_freightquote_class'] ?? '') !== '') {
                 $g['freight_class'] = (string)$f['products_freightquote_class'];
             }
@@ -1546,9 +1590,11 @@ class zenxshipping extends base
             if ((float)($f['products_pallet_qty'] ?? 0) > 0) {
                 $g['pallet_qty'] = (float)$f['products_pallet_qty'];
             }
+            $g['protect_from_freezing'] = $g['protect_from_freezing']
+                || (int)($f['products_protect_from_freezing'] ?? 0) === 1;
             // Free-shipping eligibility: flag 3 = never free; flooring never free.
             $freeFlag = (int)($f['product_is_always_free_shipping'] ?? 0);
-            if ($freeFlag !== 3 && !$isFlooring && $type === 'parcel') {
+            if ($freeFlag !== 3 && !$isFlooring && !$isMolding && $type === 'parcel') {
                 $g['free_subtotal'] += $lineTotal;
                 $g['free_longest'] = max($g['free_longest'], $length, $width, $height);
             }
@@ -1556,7 +1602,7 @@ class zenxshipping extends base
                 'pid' => $pid, 'model' => (string)$f['products_model'],
                 'units' => $units, 'unit_weight' => $unitWeight,
                 'length' => $length, 'width' => $width, 'height' => $height,
-                'tag' => $tag, 'flooring' => $isFlooring,
+                'tag' => $tag, 'flooring' => $isFlooring, 'molding' => $isMolding,
             ];
             $ownBox = (int)($f['product_ships_in_own_box'] ?? 0) === 1 || $unitWeight >= $maxWeight || $type === 'freight';
             for ($i = 0; $i < $units; $i++) {
@@ -1610,7 +1656,9 @@ class zenxshipping extends base
             $g['flooring_cartons'] = $flooring['cartons'];
         }
         unset($g);
-        return ['groups' => array_values($groups), 'flooring_cartons' => $flooring['cartons']];
+        return ['groups' => array_values($groups),
+            'flooring_cartons' => $flooring['cartons'],
+            'always_free_items' => $alwaysFree];
     }
 
     /** Legacy helper kept for the admin test page / older code. */
@@ -1767,8 +1815,8 @@ class zenxshipping extends base
      */
     public function ensureDestCity(array $dest): array
     {
-        if (trim((string)($dest['city'] ?? '')) !== '' || $this->cfgBool('DEMO_MODE')
-            || !$this->cfgBool('ZIP_CITY_LOOKUP', true)) {
+        if ((trim((string)($dest['city'] ?? '')) !== '' && trim((string)($dest['state'] ?? '')) !== '') || $this->cfgBool('DEMO_MODE')
+            || !$this->cfgBool('ZIP_CITY_LOOKUP', false)) {
             return $dest;
         }
         $zip = substr(preg_replace('/[^0-9]/', '', (string)($dest['postcode'] ?? '')), 0, 5);
@@ -1807,7 +1855,7 @@ class zenxshipping extends base
         }
         if (is_array($found) && ($found['city'] ?? '') !== '') {
             $dest['city'] = $found['city'];
-            if (trim((string)($dest['state'] ?? '')) === '' && ($found['state'] ?? '') !== '') {
+            if (($found['state'] ?? '') !== '') {
                 $dest['state'] = $found['state'];
             }
             $this->debugLog('Resolved destination city from ZIP', $zip . ' -> ' . $dest['city'] . ', ' . ($dest['state'] ?? ''));
@@ -1957,7 +2005,7 @@ class zenxshipping extends base
         if (($group['type'] ?? '') === 'freight' || str_starts_with($code, 'freight_')) {
             $info = $this->freightPalletInfo($group);
             return $info['pallets'] . ' Pallet' . ($info['pallets'] === 1 ? '' : 's')
-                . ': ' . $fmt($info['length']) . 'x' . $fmt($info['width']) . 'x' . $fmt($info['height']);
+                . ' ' . $fmt($info['length']) . 'x' . $fmt($info['width']) . 'x' . $fmt($info['height']);
         }
         $packages = $group['packages'] ?? [];
         if ($packages === []) {
@@ -1968,7 +2016,7 @@ class zenxshipping extends base
             ? $fmt($first['length']) . 'x' . $fmt($first['width']) . 'x' . $fmt($first['height'])
             : '';
         return count($packages) . ' Package' . (count($packages) === 1 ? '' : 's')
-            . ($dims !== '' ? ': ' . $dims : '');
+            . ($dims !== '' ? ' ' . $dims : '');
     }
 
 
@@ -2244,6 +2292,42 @@ class zenxshipping extends base
     }
 
     /** Rate one freight group via v2 freight quotes. */
+    /**
+     * Freeze protection (Protect From Freezing) applies only to
+     * flagged freezable products, in the configured winter season
+     * (default Oct 1-Apr 30, carrier PFF season), shipping to a
+     * configured cold-weather state. It is a shipper-requested
+     * LTL accessorial, never automatic by temperature.
+     */
+    public function freezeProtectionApplies(array $group, array $dest): bool
+    {
+        if (empty($group['protect_from_freezing'])
+            || !$this->cfgBool('FREIGHT_FREEZE_PROTECTION', true)) {
+            return false;
+        }
+        $parse = static function (string $v, string $fallback): string {
+            $v = trim($v);
+            return preg_match('/^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/', $v) ? $v : $fallback;
+        };
+        $start = $parse($this->cfg('FREIGHT_FREEZE_SEASON_START', '10-01'), '10-01');
+        $end = $parse($this->cfg('FREIGHT_FREEZE_SEASON_END', '04-30'), '04-30');
+        $today = date('m-d');
+        $inSeason = $start <= $end
+            ? ($today >= $start && $today <= $end)
+            : ($today >= $start || $today <= $end);
+        if (!$inSeason) {
+            return false;
+        }
+        $state = strtoupper(trim((string)($dest['state'] ?? '')));
+        if (strlen($state) !== 2) {
+            return false;
+        }
+        $cold = array_filter(array_map('trim', explode(',', strtoupper(
+            $this->cfg('FREIGHT_FREEZE_STATES',
+                'AK,CO,CT,DC,IA,ID,IL,IN,KS,KY,MA,MD,ME,MI,MN,MO,MT,ND,NE,NH,NJ,NM,NV,NY,OH,OR,PA,RI,SD,UT,VA,VT,WA,WI,WV,WY')))));
+        return in_array($state, $cold, true);
+    }
+
     public function quoteFreightGroup(array $group, array $dest)
     {
         if (!$this->cfgBool('FREIGHT_ENABLED', true)) {
@@ -2255,8 +2339,14 @@ class zenxshipping extends base
         if ($rules !== null && !in_array('freightquote', $rules['carriers'], true) && !$flooringFreight) {
             return []; // Carrier rules allow no freight carrier here
         }
+        $freezeProtection = $this->freezeProtectionApplies($group, $dest);
         if ($this->cfgBool('DEMO_MODE')) {
-            return $this->demoFreightRates($group, $dest);
+            $demo = $this->demoFreightRates($group, $dest);
+            foreach ($demo as &$demoRate) {
+                $demoRate['freeze_protection'] = $freezeProtection;
+            }
+            unset($demoRate);
+            return $demo;
         }
         [$freightLoc, $freightInside] = $this->freightDeliveryChoice($dest);
         $providerId = $this->discoverFreightProviderId();
@@ -2319,6 +2409,7 @@ class zenxshipping extends base
                 'construction_site_delivery' => $freightLoc === 3,
                 'hold_at_terminal' => $freightLoc === 4,
                 'inside_delivery' => $freightInside,
+                'protection_from_cold' => $freezeProtection,
             ],
         ];
         $resp = $this->v2Request('POST', '/v2/freight/quotes', $payload);
@@ -2347,6 +2438,7 @@ class zenxshipping extends base
                 'carrier' => (string)($q['carrier_scac'] ?? ''),
                 'freight_location' => $freightLoc,
                 'freight_inside' => $freightInside,
+                'freeze_protection' => $freezeProtection,
             ];
         }
         return $this->attachTerminalInfo($rates, $dest, $freightLoc);
@@ -2668,68 +2760,117 @@ class zenxshipping extends base
         return trim(preg_replace('/\s+/', ' ', strip_tags($this->decodeEntities($s))));
     }
 
+    /** Short date for method titles: "Dec 31, 2026". */
+    private function shortDate(string $date): string
+    {
+        $ts = strtotime($date);
+        if ($ts === false) {
+            return $date;
+        }
+        // Year only when it is not the current year.
+        return date('Y', $ts) === date('Y') ? date('M j', $ts) : date('M j, Y', $ts);
+    }
+
     /**
-     * Method title as plain text: service, package summary,
-     * pickup/terminal address, (Delivery By: ...) and the
-     * processing-delay note, separated by " | ". No HTML or style:
-     * Zen Cart stores the chosen title with the order and shows it
-     * in confirmation emails and on the admin order page.
+     * Compact carrier/service name for method titles: title-case
+     * long ALL-CAPS words ("AAA COOPER TRANSPORTATION Standard"
+     * -> "AAA Cooper Standard"); short acronyms (AAA, UPS, DHL)
+     * and USPS stay as-is, and generic Transportation/Transport
+     * is dropped.
+     */
+    private function shortName(string $name): string
+    {
+        $name = preg_replace_callback('/\b[A-Z]{4,}\b/', static function ($m) {
+            return $m[0] === 'USPS' ? 'USPS' : ucfirst(strtolower($m[0]));
+        }, $this->plainText($name));
+        return trim(preg_replace('/\s+/', ' ', preg_replace('/\bTransportation\b|\bTransport\b/', '', $name)));
+    }
+
+    /** Compact freight delivery-location label for method titles. */
+    private function shortFreightLocation(int $loc): string
+    {
+        return [
+            1 => 'Commercial, no dock/forklift',
+            2 => 'Commercial w/ dock',
+            0 => 'Residential curbside liftgate',
+            3 => 'Construction/limited access',
+            4 => 'Terminal pickup',
+        ][$loc] ?? '';
+    }
+
+    /**
+     * Method title as plain text, kept short: service, package
+     * summary, pickup/terminal address, delivery date and the
+     * processing note, separated by " | ". No HTML, style or
+     * emoji: Zen Cart stores the chosen title with the order and
+     * shows it in confirmation emails and on the admin order page,
+     * where a long title wraps over the totals.
      */
     public function styledTitle(array $group, string $code, array $rate, string $name, bool $suppressTerminal = false): string
     {
-        $parts = [$this->plainText($name)];
+        // Store pickup needs no store name, box dims or street
+        // address in the title: Zen Cart stores this title on the
+        // order and shows it at checkout / POS / admin, where the
+        // long form wraps over the totals. "Store Pickup | Ready
+        // by Dec 18" says everything the customer needs.
+        $isStorePickup = !empty($rate['store_pickup']) || $code === 'store_pickup';
+        $parts = [$isStorePickup ? 'Store Pickup' : $this->shortName($name)];
         if ($code === 'free_shipping') {
             // Only ever rendered inside the FREE Shipping method
             // itself, so it cannot promise free shipping the quote
             // did not actually offer.
-            $parts[] = 'One or more items in your cart qualify for FREE shipping.';
+            $parts[] = 'Items in cart qualify for FREE shipping.';
         }
         // Freight cartons ride on pallet(s): show "1 Pallet: 48x40xH",
         // never the carton count as packages. Parcel shows packages.
-        $summary = $this->shipmentSummary($group, $code);
+        // Package/pallet summary only for shipped methods; a
+        // pickup customer does not need box dimensions.
+        $summary = empty($rate['pickup']) ? $this->shipmentSummary($group, $code) : '';
         if ($summary !== '') {
-            $parts[] = '📦 ' . $this->plainText($summary);
+            $parts[] = $this->plainText($summary);
         }
         if (!empty($rate['pickup'])) {
-            if (!empty($rate['pickup_address'])) {
-                $parts[] = '📍 ' . $this->plainText((string)$rate['pickup_address']);
+            // Vendor warehouse address stays (that is where they
+            // go); the store's own address does not.
+            if (!$isStorePickup && !empty($rate['pickup_address'])) {
+                $parts[] = $this->plainText((string)$rate['pickup_address']);
             }
             if (!empty($rate['note'])) {
                 $parts[] = $this->plainText((string)$rate['note']);
             }
             if ($this->cfgBool('SHOW_DELIVERY_DATE', true)) {
                 [$readyDate, $processing] = $this->pickupReadyBy($group);
-                $parts[] = '(Ready for Pickup By: ' . $readyDate . ')';
-                if ($processing > 0) {
-                    $parts[] = '* Includes ' . $processing . '-day warehouse processing delay';
-                }
+                // Ready date already includes processing; only
+                // vendor pickup spells that out.
+                $parts[] = 'Ready by ' . $this->shortDate($readyDate)
+                    . (!$isStorePickup && $processing > 0 ? ' (incl. ' . $processing . '-day processing)' : '');
             }
         }
         if (isset($rate['freight_location'])) {
             // No location sentence under the pallet on Terminal
             // Pickup — the dropdown already says it.
             if ((int)$rate['freight_location'] !== 4) {
-                [$locTitle, $locDesc] = self::freightLocations()[(int)$rate['freight_location']];
-                $parts[] = $locTitle . ' — ' . $locDesc
-                    . (!empty($rate['freight_inside']) ? ' + Inside Delivery' : '');
+                $parts[] = $this->shortFreightLocation((int)$rate['freight_location'])
+                    . (!empty($rate['freight_inside']) ? ' + inside' : '');
             }
             // The cheapest freight carrier's terminal moves up into
             // the delivery-location box (suppressTerminal); other
             // carriers keep theirs here under their method.
             if (!$suppressTerminal && (int)$rate['freight_location'] === 4 && !empty($rate['terminal_address'])) {
-                $parts[] = '📍 ' . $this->plainText((string)$rate['terminal_address']);
+                $parts[] = $this->plainText((string)$rate['terminal_address']);
                 if (!empty($rate['terminal_phone'])) {
-                    $parts[] = '☎ Phone: ' . $this->plainText((string)$rate['terminal_phone']);
+                    $parts[] = 'Phone: ' . $this->plainText((string)$rate['terminal_phone']);
                 }
-                $parts[] = '* Bring photo ID and your order confirmation for terminal pickup.';
+                $parts[] = 'Bring photo ID + order confirmation.';
             }
+        }
+        if (!empty($rate['freeze_protection'])) {
+            $parts[] = 'incl. freeze protection';
         }
         if (empty($rate['pickup']) && $this->cfgBool('SHOW_DELIVERY_DATE', true)) {
             [$date, $processing] = $this->deliveryBy($group, $code, $rate);
-            $parts[] = '(Delivery By: ' . $date . ')';
-            if ($processing > 0) {
-                $parts[] = '* Includes ' . $processing . '-day warehouse processing delay';
-            }
+            $parts[] = 'Delivery by ' . $this->shortDate($date)
+                . ($processing > 0 ? ' (incl. ' . $processing . '-day processing)' : '');
         }
         return implode(' | ', array_filter($parts, static fn($v) => $v !== ''));
     }
@@ -2740,6 +2881,30 @@ class zenxshipping extends base
     {
         global $order;
         $this->quotes = ['id' => $this->code, 'module' => $this->title, 'methods' => []];
+
+        // Always-free-only cart: no destination, carrier or
+        // threshold math needed — it ships free, full stop.
+        $built = $this->buildShipments();
+        $alwaysFreeItems = $built['always_free_items'] ?? [];
+        if ($built['groups'] === [] && $alwaysFreeItems !== []) {
+            $this->quotes['methods'][] = [
+                'id' => self::methodId('free_shipping'),
+                'title' => count($alwaysFreeItems) === 1
+                    ? 'FREE Shipping | This item ships free'
+                    : 'FREE Shipping | These items ship free',
+                'cost' => 0.0,
+            ];
+            if ((string)$method !== ''
+                && self::methodId((string)$method) !== self::methodId('free_shipping')) {
+                $this->quotes['methods'] = [];
+                $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
+            }
+            if (isset($this->tax_class) && $this->tax_class > 0
+                && isset($order->delivery['country']['id'], $order->delivery['zone_id'])) {
+                $this->quotes['tax'] = zen_get_tax_rate($this->tax_class, $order->delivery['country']['id'], $order->delivery['zone_id']);
+            }
+            return $this->quotes;
+        }
 
         $destZip = trim((string)($order->delivery['postcode'] ?? ''));
         if ($destZip === '' && isset($_REQUEST['zone_postcode'])) {
@@ -2782,7 +2947,6 @@ class zenxshipping extends base
         [$dest['freight_location'], $dest['freight_inside']] =
             $this->freightDeliveryChoice($dest);
 
-        $built = $this->buildShipments();
         $groups = $built['groups'];
         if ($groups === []) {
             $this->quotes['error'] = MODULE_SHIPPING_ZENXSHIPPING_TEXT_ERROR;
@@ -2875,12 +3039,26 @@ class zenxshipping extends base
             $rated[] = ['group' => $g, 'rates' => $rates];
         }
 
-        $applyMarkup = function (array $g, float $cost) use ($markup, $freightMarkup, $handling): float {
+        // Vendor pickup fee: UPS/FedEx collecting a molding
+        // shipment at the vendor warehouse is an on-call pickup
+        // (per stop, not per package). Added once per shipment
+        // group to UPS/FedEx parcel quotes only — never to
+        // pickup, free, USPS or freight methods.
+        $moldingPickupFee = max(0.0, (float)$this->cfg('MOLDING_VENDOR_PICKUP_FEE', '9.65'));
+        $applyMarkup = function (array $g, float $cost, array $rate = []) use ($markup, $freightMarkup, $handling, $moldingPickupFee): float {
             if ($cost <= 0) {
                 return 0.0;
             }
             $m = $g['type'] === 'freight' ? $freightMarkup : $markup;
-            return round($cost * (1 + $m / 100) + $handling, 2);
+            $fee = 0.0;
+            $carrier = strtolower((string)($rate['carrier'] ?? ''));
+            if ($moldingPickupFee > 0 && $g['type'] === 'parcel'
+                && !empty($g['has_molding']) && !empty($g['vendor_origin'])
+                && empty($rate['pickup'])
+                && in_array($carrier, ['ups', 'fedex'], true)) {
+                $fee = $moldingPickupFee;
+            }
+            return round($cost * (1 + $m / 100) + $handling + $fee, 2);
         };
 
         // The delivery-location dropdown only makes sense when a
@@ -2921,7 +3099,7 @@ class zenxshipping extends base
                     'id' => self::methodId((string)$code),
                     'title' => $this->styledTitle($g, (string)$code, $rate, $name,
                         $pickerTerminalCode !== null && (string)$code === $pickerTerminalCode),
-                    'cost' => $applyMarkup($g, (float)$rate['cost']),
+                    'cost' => $applyMarkup($g, (float)$rate['cost'], $rate),
                 ];
             }
         } else {
@@ -2930,6 +3108,7 @@ class zenxshipping extends base
             foreach (['cheapest', 'ground'] as $mode) {
                 $total = 0.0;
                 $names = [];
+                $legMeta = [];
                 $comboFreight = false;
                 foreach ($rated as $r) {
                     $pick = null;
@@ -2947,22 +3126,28 @@ class zenxshipping extends base
                     if ($r['group']['type'] === 'freight' && empty($pick[1]['pickup'])) {
                         $comboFreight = true;
                     }
-                    $total += $applyMarkup($r['group'], (float)$pick[1]['cost']);
+                    $total += $applyMarkup($r['group'], (float)$pick[1]['cost'], $pick[1]);
                     [$etaDate, $processing] = !empty($pick[1]['pickup'])
                         ? $this->pickupReadyBy($r['group'])
                         : $this->deliveryBy($r['group'], (string)$pick[0], $pick[1]);
-                    $etaLabel = !empty($pick[1]['pickup']) ? 'Ready for Pickup By: ' : 'Delivery By: ';
-                    $legSummary = $this->shipmentSummary($r['group'], (string)$pick[0]);
-                    if (!empty($pick[1]['pickup_address'])) {
-                        $legSummary = trim($legSummary . ' 📍 ' . $pick[1]['pickup_address']);
+                    $etaLabel = !empty($pick[1]['pickup']) ? 'Ready by ' : 'Delivery by ';
+                    $isStorePickup = !empty($pick[1]['store_pickup'])
+                        || (string)$pick[0] === 'store_pickup';
+                    // Pickup legs carry no box dims; vendor pickup
+                    // keeps its warehouse address, store pickup
+                    // carries neither address nor store name.
+                    $legSummary = empty($pick[1]['pickup'])
+                        ? $this->shipmentSummary($r['group'], (string)$pick[0]) : '';
+                    if (!$isStorePickup && !empty($pick[1]['pickup_address'])) {
+                        $legSummary = trim($legSummary . ' ' . $pick[1]['pickup_address']);
                     }
                     if (isset($pick[1]['freight_location'])) {
                         // No location sentence on Terminal Pickup —
                         // the dropdown already says it.
                         if ((int)$pick[1]['freight_location'] !== 4) {
-                            [$lt, $ld] = self::freightLocations()[(int)$pick[1]['freight_location']];
-                            $legSummary = trim($legSummary . ' — ' . $lt . ' (' . $ld . ')'
-                                . (!empty($pick[1]['freight_inside']) ? ' + Inside Delivery' : ''));
+                            $legSummary = trim($legSummary . ' — '
+                                . $this->shortFreightLocation((int)$pick[1]['freight_location'])
+                                . (!empty($pick[1]['freight_inside']) ? ' + inside' : ''));
                         }
                         if ((int)$pick[1]['freight_location'] === 4 && !empty($pick[1]['terminal_address'])) {
                             if ($mode === 'cheapest' && $pickerTerminal === null) {
@@ -2976,36 +3161,74 @@ class zenxshipping extends base
                                 ];
                             } elseif ($pickerTerminal === null
                                 || $pickerTerminal['address'] !== $pick[1]['terminal_address']) {
-                                $legSummary = trim($legSummary . ' 📍 '
+                                $legSummary = trim($legSummary . ' '
                                     . $pick[1]['terminal_address']
-                                    . (!empty($pick[1]['terminal_phone']) ? ' ☎ Phone: ' . $pick[1]['terminal_phone'] : ''));
+                                    . (!empty($pick[1]['terminal_phone']) ? ' Phone: ' . $pick[1]['terminal_phone'] : ''));
                             }
                         }
                     }
-                    $legParts = [$r['group']['label'] . ': ' . $pick[1]['name']];
+                    $legParts = [$r['group']['label'] . ': '
+                        . ($isStorePickup ? 'Store Pickup' : $this->shortName((string)$pick[1]['name']))];
                     if ((string)$pick[0] === 'free_shipping') {
-                        $legParts[] = 'One or more items in your cart qualify for FREE shipping.';
+                        $legParts[] = 'Items in cart qualify for FREE shipping.';
                     }
                     if ($legSummary !== '') {
-                        $legParts[] = '📦 ' . $legSummary;
+                        $legParts[] = $legSummary;
+                    }
+                    if (!empty($pick[1]['freeze_protection'])) {
+                        $legParts[] = 'incl. freeze protection';
                     }
                     if ($etaDate !== '') {
-                        $legParts[] = '(' . trim($etaLabel) . ' ' . $etaDate . ')';
-                    }
-                    if ($processing > 0) {
-                        $legParts[] = '* Includes ' . $processing . '-day warehouse processing delay';
+                        $legParts[] = $etaLabel . $this->shortDate($etaDate)
+                            . (!$isStorePickup && $processing > 0 ? ' (incl. ' . $processing . '-day processing)' : '');
+                    } elseif (!$isStorePickup && $processing > 0) {
+                        $legParts[] = 'incl. ' . $processing . '-day processing';
                     }
                     $leg = $this->plainText(implode(' | ', $legParts));
                     $names[] = $leg;
+                    $legMeta[] = [
+                        'store_pickup' => $isStorePickup,
+                        'eta' => $etaDate,
+                        'note' => (string)($pick[1]['note'] ?? ''),
+                    ];
                 }
-                $combos[$mode] = ['total' => round($total, 2), 'names' => $names, 'freight' => $comboFreight];
+                // Every leg picked up at the same store is one
+                // pickup, not "Shipping (2 shipments)" with the
+                // store name/address/dims repeated per origin:
+                // collapse to a single short title with the
+                // latest ready date.
+                $titleOverride = null;
+                if ($legMeta !== [] && count(array_filter($legMeta,
+                        static fn($m) => !empty($m['store_pickup']))) === count($legMeta)) {
+                    $titleOverride = 'Store Pickup';
+                    if ($this->cfgBool('SHOW_DELIVERY_DATE', true)) {
+                        $latest = 0;
+                        foreach ($legMeta as $m) {
+                            $ts = strtotime((string)$m['eta']);
+                            if ($ts !== false && $ts > $latest) {
+                                $latest = $ts;
+                            }
+                        }
+                        if ($latest > 0) {
+                            $titleOverride .= ' | Ready by ' . $this->shortDate(date('Y-m-d', $latest));
+                        }
+                    }
+                    foreach ($legMeta as $m) {
+                        if ($m['note'] !== '' && !str_contains($titleOverride, $m['note'])) {
+                            $titleOverride .= ' | ' . $this->plainText($m['note']);
+                        }
+                    }
+                }
+                $combos[$mode] = ['total' => round($total, 2), 'names' => $names,
+                    'freight' => $comboFreight, 'title_override' => $titleOverride];
             }
             $comboTitle = function (string $heading, array $legs): string {
                 return $this->plainText($heading . ' | ' . implode(' ; ', $legs));
             };
             $this->quotes['methods'][] = [
                 'id' => self::methodId('combined_cheapest'),
-                'title' => $comboTitle('Shipping (' . count($rated) . ' shipments)', $combos['cheapest']['names']),
+                'title' => $combos['cheapest']['title_override']
+                    ?? $comboTitle('Shipping (' . count($rated) . ' shipments)', $combos['cheapest']['names']),
                 'cost' => $combos['cheapest']['total'],
             ];
             $hasFreightMethod = !empty($combos['cheapest']['freight']);
@@ -3013,10 +3236,26 @@ class zenxshipping extends base
                 $hasFreightMethod = $hasFreightMethod || !empty($combos['ground']['freight']);
                 $this->quotes['methods'][] = [
                     'id' => self::methodId('combined_ground'),
-                    'title' => $comboTitle('Ground / Freight (' . count($rated) . ' shipments)', $combos['ground']['names']),
+                    'title' => $combos['ground']['title_override']
+                        ?? $comboTitle('Ground / Freight (' . count($rated) . ' shipments)', $combos['ground']['names']),
                     'cost' => $combos['ground']['total'],
                 ];
             }
+        }
+
+        // Mixed cart: always-free lines were excluded from every
+        // package above; say so on the method title so the paid
+        // shipping on the rest is not mistaken for charging them.
+        if ($alwaysFreeItems !== []) {
+            $note = count($alwaysFreeItems) === 1
+                ? 'This item ships free'
+                : 'These items ship free';
+            foreach ($this->quotes['methods'] as &$m) {
+                if (!str_contains((string)$m['title'], $note)) {
+                    $m['title'] .= ' | ' . $note;
+                }
+            }
+            unset($m);
         }
 
         // Core re-quotes a single chosen method as quote($method):
@@ -3072,17 +3311,17 @@ class zenxshipping extends base
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('methods') . " (
                 method_ref int NOT NULL, admin_title varchar(191) NOT NULL DEFAULT '',
                 method_title text, enabled tinyint NOT NULL DEFAULT 1,
-                PRIMARY KEY (method_ref)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                PRIMARY KEY (method_ref)) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('tag_methods') . " (
                 tag varchar(191) NOT NULL, method_ref int NOT NULL,
                 PRIMARY KEY (tag, method_ref), KEY idx_method (method_ref)
-                ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                ) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('regions') . " (
                 id int NOT NULL AUTO_INCREMENT, method_ref int NOT NULL,
                 region int NOT NULL DEFAULT 1, region_title varchar(191) NOT NULL DEFAULT '',
                 countries_postcodes text, table_of_rates text, address varchar(255) NOT NULL DEFAULT '',
                 PRIMARY KEY (id), KEY idx_method (method_ref)
-                ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                ) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('carrier_configs') . " (
                 id int NOT NULL AUTO_INCREMENT, method_ref int NOT NULL,
                 carrier varchar(20) NOT NULL, services varchar(255) NOT NULL DEFAULT '',
@@ -3092,17 +3331,17 @@ class zenxshipping extends base
                 source_state varchar(10) NOT NULL DEFAULT '',
                 source_postcode varchar(20) NOT NULL DEFAULT '',
                 PRIMARY KEY (id), UNIQUE KEY idx_method_carrier (method_ref, carrier)
-                ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                ) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('origins') . " (
                 tag varchar(191) NOT NULL, name varchar(191) NOT NULL DEFAULT '',
                 address varchar(191) NOT NULL DEFAULT '', city varchar(100) NOT NULL DEFAULT '',
                 state varchar(10) NOT NULL DEFAULT '', postcode varchar(20) NOT NULL DEFAULT '',
                 source varchar(191) NOT NULL DEFAULT '',
-                PRIMARY KEY (tag)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                PRIMARY KEY (tag)) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('processing') . " (
                 tag varchar(191) NOT NULL, carrier varchar(20) NOT NULL DEFAULT '',
                 days int NOT NULL DEFAULT 0,
-                PRIMARY KEY (tag, carrier)) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                PRIMARY KEY (tag, carrier)) DEFAULT CHARSET=utf8mb4",
             "CREATE TABLE IF NOT EXISTS " . $this->zenxTable('boxes') . " (
                 id int NOT NULL AUTO_INCREMENT, title varchar(100) NOT NULL DEFAULT '',
                 length decimal(8,2) NOT NULL DEFAULT 0, width decimal(8,2) NOT NULL DEFAULT 0,
@@ -3110,7 +3349,7 @@ class zenxshipping extends base
                 volume decimal(12,2) NOT NULL DEFAULT 0, box_type varchar(40) NOT NULL DEFAULT 'custom_box',
                 status tinyint NOT NULL DEFAULT 1,
                 PRIMARY KEY (id), KEY idx_volume (volume)
-                ) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4",
+                ) DEFAULT CHARSET=utf8mb4",
         ];
         foreach ($ddl as $sql) {
             $db->Execute($sql);
@@ -3646,6 +3885,18 @@ class zenxshipping extends base
             ['FREIGHT_NOTIFY', 'Freight Notify Before Delivery', 'True',
                 'Include call-before-delivery in freight quotes.',
                 "zen_cfg_select_option(array('True', 'False'), "],
+            ['FREIGHT_FREEZE_PROTECTION', 'Freight Freeze Protection', 'True',
+                'Add the carrier Protect From Freezing accessorial to freight quotes for products flagged Protect From Freezing, in season, to cold-weather states. If no carrier offers it, no unprotected freight rate is shown (pickup/call instead). Mark the BOL PROTECT FROM FREEZING when booking.',
+                "zen_cfg_select_option(array('True', 'False'), "],
+            ['FREIGHT_FREEZE_SEASON_START', 'Freeze Protection Season Start (MM-DD)', '10-01',
+                'First day freeze protection can apply. Carrier season is typically Oct 1-Apr 30.',
+                ''],
+            ['FREIGHT_FREEZE_SEASON_END', 'Freeze Protection Season End (MM-DD)', '04-30',
+                'Last day freeze protection can apply.',
+                ''],
+            ['FREIGHT_FREEZE_STATES', 'Freeze Protection States', 'AK,CO,CT,DC,IA,ID,IL,IN,KS,KY,MA,MD,ME,MI,MN,MO,MT,ND,NE,NH,NJ,NM,NV,NY,OH,OR,PA,RI,SD,UT,VA,VT,WA,WI,WV,WY',
+                'Comma-separated destination state codes where flagged freezable freight gets freeze protection in season. Edit to match where you actually need it.',
+                ''],
             ['FREIGHT_LOCATION_CHOICE', 'Freight Delivery Location Choice', 'True',
                 'Show the zenX-style delivery-location dropdown on freight quotes: Commercial Business (no dock), Commercial with Dock, Residential / Home, Construction Site, Terminal Pickup (hold at carrier terminal), plus optional Inside Delivery on residential. The pick is remembered from cart estimate through checkout.',
                 "zen_cfg_select_option(array('True', 'False'), "],
@@ -3654,8 +3905,8 @@ class zenxshipping extends base
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['MAPS_KEY', 'Google Places API Key (optional)', '',
                 'Optional. Used only for Terminal Pickup freight: a carrier-terminal search near the customer ZIP is sent to Google Places to show the terminal address + phone. Leave blank to make no Google call (terminal address simply is not shown). Keep it private.', ''],
-            ['ZIP_CITY_LOOKUP', 'ZIP-to-City Lookup (zippopotam.us)', 'True',
-                'When the cart estimator has a ZIP but no city, send the ZIP to api.zippopotam.us to resolve city/state so USPS/freight can quote. Turn off to make no such call (zip-only estimates may then return no USPS/freight rates). Quoting is US destinations only either way.',
+            ['ZIP_CITY_LOOKUP', 'ZIP-to-City Lookup (zippopotam.us)', 'False',
+                'When the cart estimator has a ZIP but no city, send the ZIP to api.zippopotam.us to resolve city/state so USPS/freight can quote. Off by default on new installs; leave off to make no such call (zip-only estimates may then return no USPS/freight rates). Quoting is US destinations only either way.',
                 "zen_cfg_select_option(array('True', 'False'), "],
             ['PICKUP_ADDRESSES', 'Vendor Pickup Addresses', '',
                 'Street address shown under a vendor pickup method. Add and edit these with the buttons in Tools > zenX Shipping > Vendor pickup addresses — no text to type here. Warehouses without a saved address use the address already on file for that vendor, if any.',
@@ -3682,7 +3933,7 @@ class zenxshipping extends base
             ['FLOORING_CATEGORY_IDS', 'Flooring Category IDs (optional)', '',
                 'Comma-separated category IDs whose tree counts as flooring for the carton rule, e.g. 9. Blank = any category named "Flooring". Set this if your flooring category has another name.', ''],
             ['MOLDING_CATEGORY_IDS', 'Molding Category IDs (optional)', '',
-                'Comma-separated category IDs whose tree counts as moldings (excluded from the flooring carton count), e.g. 4402. Blank = any category named "Moldings".', ''],
+                'Comma-separated category IDs whose tree counts as moldings (excluded from the flooring carton count), e.g. 4402. Collection categories named "Moldings" or "<Collection> Moldings" always count as moldings too.', ''],
             ['FREE_SHIPPING', 'Free Shipping Rule', 'True',
                 'Free shipping when the eligible tools/supplies subtotal passes the threshold. No weight limit — only the never-free product flag and the longest-side limit below stop it.',
                 "zen_cfg_select_option(array('True', 'False'), "],
@@ -3691,6 +3942,8 @@ class zenxshipping extends base
             ['MARKUP_PERCENT', 'Markup Percent', '0',
                 'Percent added to ShipStation label/freight cost. 0 = customer pays your cost.', ''],
             ['HANDLING_FEE', 'Handling Fee', '0', 'Flat amount added per shipment group.', ''],
+            ['MOLDING_VENDOR_PICKUP_FEE', 'Molding Vendor Pickup Fee', '9.65',
+                'Flat amount added once per shipment when UPS/FedEx must collect a molding shipment at the vendor warehouse (carrier on-call pickup charge, per stop). UPS/FedEx parcel quotes only; never pickup/free/USPS/freight. 0 = off. Default is the UPS future-day on-call pickup fee.', ''],
             ['SHOW_DELIVERY_DATE', 'Show Delivery By Date + Processing Delay', 'True',
                 'Show (Delivery By: Weekday, Month D, YYYY) with a red "* Includes N-day warehouse processing delay" line, instead of "est. X days".',
                 "zen_cfg_select_option(array('True', 'False'), "],

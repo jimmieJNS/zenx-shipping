@@ -1,5 +1,9 @@
 # zenX Shipping — instructions
 
+**Version:** v1.0.1. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
+**Support thread:** https://www.zen-cart.com/threads/207562
+**Source:** https://github.com/jimmieJNS/zenx-shipping
+
 > **ShipStation account required.** zenX Shipping requires a
 > ShipStation account. Connect your carriers in ShipStation first.
 > Classic mode uses a ShipStation API key + secret and quotes parcel
@@ -11,7 +15,7 @@
 ## Install
 
 1. Upload the plugin folder so it sits at
-   `zc_plugins/JnsShipStationRates/v1.0.0/` in your Zen Cart root
+   `zc_plugins/JnsShipStationRates/v1.0.1/` in your Zen Cart root
    (the zip already contains that layout — unzip it into
    `zc_plugins/`), then install the plugin
    (Admin > Modules > Plugin Manager). The
@@ -119,7 +123,7 @@ author:
 1. **ZIP-to-city (api.zippopotam.us)** — when the cart estimator
    has a ZIP but no city, the ZIP is sent to `api.zippopotam.us`
    to resolve city/state so USPS/freight can quote. Setting
-   **ZIP-to-City Lookup** (on by default) turns this off; zip-only
+   **ZIP-to-City Lookup** (off by default on new installs; turn it on to enable) controls this; zip-only
    estimates may then return no USPS/freight rates. Demo Mode makes
    no such call.
 2. **Google Places (Terminal Pickup)** — only when you enter a
@@ -193,22 +197,58 @@ DELETE FROM PREFIX_admin_pages_to_profiles
 ```
 
 Optional product columns may be shared with other shipping tools;
-only drop one if you are sure nothing else uses it (never drop the
-standard Zen Cart `product_is_always_free_shipping` field as part
-of this purge):
+only drop one if you are sure nothing else uses it:
+
+**WARNING — never drop stock Zen Cart columns.** `products_length`,
+`products_width`, `products_height`, `product_ships_in_own_box` and
+`product_is_always_free_shipping` are standard Zen Cart 2.x product
+fields that core reads and writes. They are **not** part of this
+purge. Dropping them deletes every product's dimensions and breaks
+product saves in the admin. The purge below drops only columns this
+plugin added.
+
 
 ```sql
 -- Optional, only when nothing else uses these columns:
 ALTER TABLE PREFIX_products
- DROP COLUMN products_length, DROP COLUMN products_width,
- DROP COLUMN products_height, DROP COLUMN product_ships_in_own_box,
  DROP COLUMN Shipping, DROP COLUMN vendor,
  DROP COLUMN ships_from_vendor,
  DROP COLUMN products_freightquote_class,
  DROP COLUMN products_freightquote_nmfc,
- DROP COLUMN products_pallet_qty;
+ DROP COLUMN products_pallet_qty,
+ DROP COLUMN products_protect_from_freezing;
 ALTER TABLE PREFIX_products_attributes
  DROP COLUMN products_attributes_length,
  DROP COLUMN products_attributes_width,
  DROP COLUMN products_attributes_height;
 ```
+
+## Always-free and never-free products
+
+A product flagged always free shipping ships free at any price, with
+no free-shipping threshold math: an always-free-only cart quotes $0
+("This item ships free"), and in a mixed cart those lines are
+excluded from weight, packages and the threshold while the rest of
+the cart rates normally. A product flagged never free is excluded
+from the free-shipping threshold rule. Method titles are short plain
+text, e.g. `Store Pickup | Ready by Dec 18`.
+
+## Freeze protection (freight)
+
+Mark freezable products (adhesives, caulk, sealants, sealers) with
+the Protect From Freezing product flag. When a flagged product ships
+by freight, in season (Freight Freeze Protection settings; season
+defaults Oct 1-Apr 30) to a listed Freeze Protection State, the quote
+requests carrier freeze protection and the title says
+"incl. freeze protection". Freight only — parcel has no equivalent
+service. If no carrier returns a freeze-protected rate, no freight
+rate is shown rather than silently selling an unprotected winter
+shipment. Book the freight with the same protection and mark the BOL
+accordingly.
+
+## HTML instructions
+
+A readable HTML version of these instructions (contents links,
+numbered steps, callouts, settings tables, print-friendly) ships as
+`INSTRUCTIONS.html` beside this file and is rendered on
+Tools > zenX Shipping under **Instructions**.

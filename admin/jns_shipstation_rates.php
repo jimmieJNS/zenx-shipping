@@ -129,6 +129,25 @@ function jns_ssr_post($key, $default = '') {
     return is_scalar($value) ? (string)$value : $default;
 }
 function jns_ssr_e($s) { return htmlspecialchars(jns_ssr_decode($s), ENT_QUOTES, 'UTF-8'); }
+
+/**
+ * Rendered HTML instructions (INSTRUCTIONS.html beside INSTRUCTIONS.md
+ * in the plugin folder). Only the marked fragment is echoed in-page;
+ * the same file opens standalone in a browser. Presentation only.
+ */
+function jns_ssr_instructions_html() {
+    $file = dirname(__DIR__) . '/INSTRUCTIONS.html';
+    if (!is_readable($file)) {
+        return '<p>Instructions file not found. See INSTRUCTIONS.md in the plugin folder.</p>';
+    }
+    $html = (string)file_get_contents($file);
+    $start = strpos($html, '<!-- zenx-instructions:start -->');
+    $end = strpos($html, '<!-- zenx-instructions:end -->');
+    if ($start === false || $end === false || $end <= $start) {
+        return '<p>Instructions could not be read. See INSTRUCTIONS.md in the plugin folder.</p>';
+    }
+    return substr($html, $start, $end - $start);
+}
 /** Canonical map key: decoded, single-spaced, trimmed. */
 function jns_ssr_key($s) {
     return trim(preg_replace('/\s+/', ' ', jns_ssr_decode($s)));
@@ -542,6 +561,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'subtotal' => 0, 'has_flooring' => false, 'flooring_cartons' => 0,
             'freight_class' => trim(jns_ssr_clean(jns_ssr_post('freight_class', '50'), 10)),
             'nmfc' => '', 'pallet_qty' => 0,
+            'protect_from_freezing' => !empty($_POST['protect_from_freezing']),
         ];
         $rules = $module->carrierRules($group, $dest);
         $group['carrier_rules'] = $rules;
@@ -723,6 +743,17 @@ ShipStation.</div>
 <div class="alert alert-info">Credentials entered, module currently disabled in
 Modules &gt; Shipping.</div>
 <?php } ?>
+
+<div class="jns-jumpbar" style="display:flex;flex-wrap:wrap;gap:8px;margin:16px 0">
+<a class="btn btn-primary" href="#jns-instructions" style="border-radius:999px;padding:10px 18px;font-size:16px">📖 Instructions</a>
+<a class="btn btn-default" href="#jns-pickup-addresses" style="border-radius:999px;padding:10px 16px">Pickup addresses</a>
+<a class="btn btn-default" href="#jns-vendor-origins" style="border-radius:999px;padding:10px 16px">Vendor origins</a>
+<a class="btn btn-default" href="#jns-carrier-rules" style="border-radius:999px;padding:10px 16px">Carrier rules</a>
+<a class="btn btn-default" href="#jns-pickup-regions" style="border-radius:999px;padding:10px 16px">Pickup warehouses</a>
+<a class="btn btn-default" href="#jns-processing" style="border-radius:999px;padding:10px 16px">Processing days</a>
+<a class="btn btn-default" href="#jns-boxes" style="border-radius:999px;padding:10px 16px">Boxes</a>
+<a class="btn btn-default" href="#jns-test-quote" style="border-radius:999px;padding:10px 16px">Test a quote</a>
+</div>
 
 <style>
 .jns-mgr{background:#fff;border:1px solid #d7e3ee;border-left:5px solid #1b4f72;border-radius:14px;padding:16px 18px;margin:18px 0;box-shadow:0 2px 10px rgba(27,79,114,.08)}
@@ -1226,7 +1257,7 @@ sees in the package summary.</p>
 </div>
 
 
-<h2>Test a quote</h2>
+<h2 id="jns-test-quote">Test a quote</h2>
 <p>Rates one package size, repeated for multi-package orders, exactly like
 checkout does. Markup/handling from the module settings are shown separately.</p>
 <form method="post" autocomplete="off" action="<?php echo zen_href_link(FILENAME_JNS_SHIPSTATION_RATES); ?>">
@@ -1250,6 +1281,7 @@ checkout does. Markup/handling from the module settings are shown separately.</p
 <?php } ?></select></label></div>
   <div class="col-md-1"><label><br><input type="checkbox" name="freight_inside" value="1"<?php echo !empty($_POST['freight_inside']) ? ' checked' : ''; ?>> Inside delivery (residential)</label></div>
   <div class="col-md-1"><label><br><input type="checkbox" name="commercial" value="1"<?php echo !empty($_POST['commercial']) ? ' checked' : ''; ?>> Commercial (parcel)</label></div>
+  <div class="col-md-2"><label><br><input type="checkbox" name="protect_from_freezing" value="1"<?php echo !empty($_POST['protect_from_freezing']) ? ' checked' : ''; ?>> Protect from freezing (freight, in season/cold state)</label></div>
   <div class="col-md-1"><label><br><button class="btn btn-primary" type="submit">Get rates</button></label></div>
 </div>
 </form>
@@ -1288,12 +1320,20 @@ carrier codes in the module settings match.</p>
 <?php } ?>
 <?php } ?>
 
-<h2>Before going live</h2>
+<div class="jns-mgr" id="jns-instructions">
+<h2>📖 Instructions</h2>
+<p>Full zenX Shipping instructions — install, ShipStation modes, managers, settings,
+quoting, store rules, freeze protection, testing, troubleshooting and uninstall.
+Use the Contents links to jump to a section.</p>
+<?php echo jns_ssr_instructions_html(); ?>
+</div>
+
+<h2 id="jns-before-live">Before going live</h2>
 <ul>
 <li>Enter the v2 API key, turn Demo Mode off, and verify parcel + freight test quotes against ShipStation.</li>
 <li>Confirm a freight provider is connected in ShipStation (freight quotes need one).</li>
 <li>Vendor ship-from origins and vendor pickup addresses are managed with the Add/Edit buttons above — no text blobs to type. Carrier/service choices are controlled by Carrier Rules, SERVICES and DEFAULT_SERVICES.</li>
-<li>Delivery dates show (Delivery By: date) plus the red warehouse processing delay line. Processing days are edited in the Processing days manager above.</li>
+<li>Method titles are short plain text (e.g. “Store Pickup | Ready by Dec 18”; freight shows pallet, location, Delivery by date and processing note). Processing days are edited in the Processing days manager above.</li>
 <li>Freight quotes show the zenX-style delivery-location dropdown (Commercial Business / Commercial with Dock / Residential / Construction Site / Terminal Pickup, plus Inside Delivery on residential); the pick carries from cart estimate to checkout and rates liftgate/residential/construction/hold-at-terminal accordingly. Terminal Pickup also shows the carrier terminal street address + phone when a Google Places API Key is entered in the module settings (Google Places lookup near the customer ZIP; blank key = no lookup).</li>
 <li>Vendor local pickup: free pickup at the vendor warehouse shows when the customer ZIP is in that warehouse's pickup region for the product's Shipping tag. Disabled pickup methods stay hidden. $0 Store Pickup is built into zenX Shipping (Store Pickup settings on the module); local delivery is not pickup.</li>
 <li>Quote only — labels and freight booking still happen in ShipStation.</li>

@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zenX Shipping — Instructions</title>
+</head>
+<body>
+<!-- zenx-instructions:start -->
+<style>
+.zxship-doc{max-width:980px;margin:0 auto;padding:8px 4px 40px;font-size:16px;line-height:1.65;color:#1f2d3a;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.zxship-doc h1{font-size:32px;line-height:1.2;color:#1b4f72;margin:18px 0 6px}
+.zxship-doc h2{font-size:24px;line-height:1.3;color:#1b4f72;margin:38px 0 10px;padding-top:18px;border-top:2px solid #d7e3ee}
+.zxship-doc h3{font-size:19px;color:#1b4f72;margin:24px 0 8px}
+.zxship-doc p{margin:10px 0}
+.zxship-doc ul,.zxship-doc ol{margin:10px 0 14px;padding-left:26px}
+.zxship-doc li{margin:7px 0}
+.zxship-doc code{background:#eef4f9;border:1px solid #d7e3ee;border-radius:5px;padding:1px 6px;font-size:.92em;word-break:break-word}
+.zxship-doc pre{background:#102a3d;color:#eaf3fa;border-radius:12px;padding:16px 18px;overflow-x:auto;font-size:13.5px;line-height:1.55}
+.zxship-doc pre code{background:none;border:0;color:inherit;padding:0}
+.zxship-doc .zx-sub{font-size:18px;color:#456}
+.zxship-doc .zx-toc{background:#f2f7fb;border:1px solid #d7e3ee;border-left:5px solid #1b4f72;border-radius:14px;padding:16px 20px;margin:22px 0}
+.zxship-doc .zx-toc strong{color:#1b4f72;font-size:17px}
+.zxship-doc .zx-toc ol{margin:8px 0 4px;columns:2;column-gap:36px}
+.zxship-doc .zx-toc li{break-inside:avoid;margin:5px 0}
+.zxship-doc .zx-toc a{color:#14507e;text-decoration:none;font-weight:600}
+.zxship-doc .zx-toc a:hover{text-decoration:underline}
+.zxship-doc .zx-callout{border-radius:12px;padding:14px 18px;margin:18px 0;border:1px solid #d7e3ee;border-left:6px solid #1b4f72;background:#f2f7fb}
+.zxship-doc .zx-callout.zx-warn{border-left-color:#c0392b;background:#fdf0ee;border-color:#f0d2cd}
+.zxship-doc .zx-callout.zx-tip{border-left-color:#1e8449;background:#edf7f0;border-color:#cde8d4}
+.zxship-doc .zx-callout p:first-child{margin-top:0}
+.zxship-doc .zx-callout p:last-child{margin-bottom:0}
+.zxship-doc .zx-tablewrap{overflow-x:auto;margin:16px 0;border:1px solid #d7e3ee;border-radius:12px}
+.zxship-doc table{border-collapse:collapse;width:100%;min-width:560px;background:#fff}
+.zxship-doc th{background:#1b4f72;color:#fff;text-align:left;padding:11px 14px;font-size:15px}
+.zxship-doc td{padding:10px 14px;border-top:1px solid #e2ebf2;vertical-align:top}
+.zxship-doc tr:nth-child(even) td{background:#f7fafc}
+.zxship-doc .zx-steps{counter-reset:zxstep;list-style:none;padding-left:0}
+.zxship-doc .zx-steps>li{counter-increment:zxstep;position:relative;padding:4px 0 4px 52px;margin:14px 0;min-height:36px}
+.zxship-doc .zx-steps>li::before{content:counter(zxstep);position:absolute;left:0;top:2px;width:36px;height:36px;border-radius:50%;background:#1b4f72;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:17px}
+.zxship-doc .zx-example{background:#f7fafc;border:1px dashed #9db8cc;border-radius:12px;padding:12px 18px;margin:14px 0}
+.zxship-doc .zx-example p{margin:6px 0}
+.zxship-doc .zx-top{font-size:14px;margin-top:18px}
+.zxship-doc .zx-top a{color:#14507e;font-weight:600;text-decoration:none}
+.zxship-doc .zx-footer{margin-top:44px;padding-top:16px;border-top:2px solid #d7e3ee;color:#567;font-size:14.5px}
+@media (max-width:700px){.zxship-doc{font-size:15.5px}.zxship-doc h1{font-size:27px}.zxship-doc h2{font-size:21px}.zxship-doc .zx-toc ol{columns:1}.zxship-doc .zx-steps>li{padding-left:46px}}
+@media print{.zxship-doc{max-width:none;font-size:12.5pt;color:#000}.zxship-doc h2{break-before:page;border-top:0}.zxship-doc .zx-toc{break-after:page}.zxship-doc a{color:#000;text-decoration:none}.zxship-doc .zx-top{display:none}.zxship-doc table{min-width:0}}
+</style>
+<div class="zxship-doc" id="zxship-top">
+<h1>zenX Shipping — Instructions</h1>
+<p><strong>Version:</strong> v1.0.1. <strong>Requires:</strong> Zen Cart 2.2.0-2.2.2 and PHP 8.0 or newer.
+<strong>Support thread:</strong> <a href="https://www.zen-cart.com/threads/207562">https://www.zen-cart.com/threads/207562</a>.
+<strong>Source:</strong> <a href="https://github.com/jimmieJNS/zenx-shipping">https://github.com/jimmieJNS/zenx-shipping</a>.</p>
+<p class="zx-sub">Parcel and freight (LTL) shipping quotes at Zen Cart checkout, through your own ShipStation account.</p>
+
+<div class="zx-callout">
+<p><strong>ShipStation account required.</strong> Connect your carriers in ShipStation first.
+<strong>Version 2</strong> (a ShipStation v2 API key) quotes parcel + freight; freight also needs a
+freight provider connected in ShipStation. <strong>Classic mode</strong> (API key + secret) quotes
+parcel only. <strong>Demo Mode</strong> shows clearly labelled sample rates and needs no account —
+use it to look around, never leave it on in a live store.</p>
+<p><strong>Quote only.</strong> zenX Shipping never buys a label and never books freight.
+Labels and freight are bought/booked in ShipStation (or a separate labels tool).</p>
+</div>
+
+<nav class="zx-toc" aria-label="Contents">
+<strong>Contents</strong>
+<ol>
+<li><a href="#zxship-install">Install</a></li>
+<li><a href="#zxship-modes">ShipStation account &amp; API modes</a></li>
+<li><a href="#zxship-first-setup">First setup, step by step</a></li>
+<li><a href="#zxship-managers">Configure: the Tools managers</a></li>
+<li><a href="#zxship-settings">Module settings reference</a></li>
+<li><a href="#zxship-quoting">How quoting works</a></li>
+<li><a href="#zxship-rules">Store rules (flooring, free shipping, fees)</a></li>
+<li><a href="#zxship-freeze">Freeze protection (freight)</a></li>
+<li><a href="#zxship-test">Test before enabling</a></li>
+<li><a href="#zxship-disclosure">US destinations &amp; outbound lookups</a></li>
+<li><a href="#zxship-vanilla">Vanilla stores, DB_PREFIX &amp; product columns</a></li>
+<li><a href="#zxship-trouble">Troubleshooting</a></li>
+<li><a href="#zxship-upgrade">Upgrade / reinstall</a></li>
+<li><a href="#zxship-uninstall">Uninstall &amp; complete removal</a></li>
+</ol>
+</nav>
+
+<h2 id="zxship-install">1. Install</h2>
+<ol class="zx-steps">
+<li><strong>Back up the store database first.</strong></li>
+<li>Upload the plugin folder so it sits at <code>zc_plugins/JnsShipStationRates/v1.0.1/</code>
+in your Zen Cart root (the zip already contains that layout — unzip it into <code>zc_plugins/</code>),
+then install the plugin in <strong>Admin &gt; Modules &gt; Plugin Manager</strong>.
+The installer creates the zenX Shipping tables (with your <code>DB_PREFIX</code>), adds the optional
+product shipping columns when missing, and registers <strong>Tools &gt; zenX Shipping</strong>.</li>
+<li>Go to <strong>Modules &gt; Shipping</strong> and install <strong>zenX Shipping</strong>.
+It ships disabled with blank credentials. <strong>Leave it disabled</strong> until your key is
+entered and test quotes look right (or turn on Demo Mode to try it with sample rates).</li>
+<li>Enter your ShipStation key and store origin (next sections), configure the managers,
+test, then enable.</li>
+</ol>
+<div class="zx-callout zx-tip"><p><strong>Where things live:</strong> day-to-day setup (carrier rules,
+vendor origins, pickup warehouses and addresses, processing days, boxes, test quotes — and these
+instructions) is on <strong>Tools &gt; zenX Shipping</strong>. Keys, services, store origin and the
+store rules are in <strong>Modules &gt; Shipping &gt; zenX Shipping</strong> settings.</p></div>
+
+<h2 id="zxship-modes">2. ShipStation account &amp; API modes</h2>
+<div class="zx-tablewrap"><table>
+<tr><th>Mode</th><th>What you enter</th><th>What it quotes</th><th>Notes</th></tr>
+<tr><td><strong>Version 2</strong> (recommended)</td><td>ShipStation v2 API Key</td>
+<td>Parcel (UPS/FedEx/USPS as connected) + freight (LTL)</td>
+<td>Freight also requires a freight provider connected in ShipStation
+(Settings &gt; Shipping &gt; Freight). Carriers are auto-discovered from your account.</td></tr>
+<tr><td><strong>Classic</strong> (fallback)</td><td>Classic API Key + Secret</td>
+<td>Parcel only, from the store origin</td>
+<td>No freight, no vendor-origin rating. Use only if you cannot use a v2 key.</td></tr>
+<tr><td><strong>Demo Mode</strong></td><td>Nothing</td>
+<td>Labelled sample parcel + freight rates</td>
+<td>No API call is made. For trying the layout only — never leave it on live.</td></tr>
+</table></div>
+<ol class="zx-steps">
+<li>In ShipStation, connect the carriers you actually ship with. zenX Shipping can only quote
+carriers/services that exist in your ShipStation account.</li>
+<li>For freight, connect a freight provider in ShipStation
+(<strong>Settings &gt; Shipping &gt; Freight</strong>). The module auto-discovers the provider
+account; pin the <strong>Freight Provider Account ID</strong> setting only if you have several.</li>
+<li>Get the v2 key: ShipStation <strong>Settings &gt; Account &gt; API Settings &gt;
+API Version V2 &gt; Generate API Key</strong>, and paste it into
+<strong>ShipStation v2 API Key</strong> in the module settings. Keep it private — it is a
+credential, like a password.</li>
+</ol>
+
+<h2 id="zxship-first-setup">3. First setup, step by step</h2>
+<ol class="zx-steps">
+<li><strong>Store origin.</strong> In the module settings, set Store Origin
+name / address / city / state / postcode / phone. This is where Stock items ship from, and the
+address customers see for Store Pickup.</li>
+<li><strong>Services offered.</strong> Check <strong>Services Offered</strong> and
+<strong>Default Services</strong> — only tick services you are willing to sell. A service you
+cannot fulfil (for example a parcel service whose packaging you do not stock) should be unticked;
+unticking it here removes it from checkout quotes.</li>
+<li><strong>Existing shipping data?</strong> If the store already has configured shipping data
+(carrier rules, vendor origins, pickup regions, processing days, boxes), open
+<strong>Tools &gt; zenX Shipping</strong> and click
+<strong>Migrate existing shipping data into zenX Shipping</strong>. It is one click, idempotent
+(safe to run again), and shows counts. Quoting then reads only zenX Shipping's own tables.
+A fresh store with no existing data starts empty and uses the Default Services list from the
+store origin.</li>
+<li><strong>Carrier rules, origins, pickup, boxes.</strong> Work through the managers in
+section 4 — at minimum, confirm each Shipping tag quotes the carriers you intend, each vendor
+tag ships from the right warehouse, and your box sizes are real.</li>
+<li><strong>Store rules.</strong> Review the flooring carton rule, free-shipping rule, markup
+and fees in section 7. Turn off anything that does not fit what you sell.</li>
+<li><strong>Test</strong> (section 9), then turn Demo Mode off and enable the module.</li>
+</ol>
+
+<h2 id="zxship-managers">4. Configure: the Tools managers</h2>
+<p>Everything on <strong>Tools &gt; zenX Shipping</strong> is edited with Add/Edit/Delete buttons
+and dropdowns — no JSON or text blobs for normal editing.</p>
+<div class="zx-tablewrap"><table>
+<tr><th>Manager</th><th>What it controls</th><th>Watch out for</th></tr>
+<tr><td><strong>Carrier rules by Shipping tag</strong></td>
+<td>Per Shipping tag, which carriers/services may quote, by weight band and destination region.
+For example: a light-parcel tag USPS only up to 5&nbsp;lb, UPS Ground only 5–150&nbsp;lb, freight
+over 150&nbsp;lb; a FedEx tag Ground/Home only; a freight-only tag freight only.</td>
+<td>UPS Ground Saver stays hidden unless <strong>Also Offer UPS Ground Saver</strong> is on.
+A tag with no matching rule falls back to Default Services.</td></tr>
+<tr><td><strong>Vendor ship-from origins</strong></td>
+<td>Where each vendor/Shipping tag ships from. Each origin leg of a cart is rated separately
+and the legs are summed.</td>
+<td>Stock always ships from the store origin. A wrong origin ZIP means wrong rates and a
+wrong pickup point — keep warehouse addresses current.</td></tr>
+<tr><td><strong>Vendor pickup addresses</strong></td>
+<td>The street address customers see under a vendor pickup option, so they know where to go.</td>
+<td>Saving an address here sets/fixes that warehouse's displayed address.</td></tr>
+<tr><td><strong>Vendor pickup warehouses</strong></td>
+<td>Free pickup at the vendor warehouse when the customer postcode is in its pickup region
+for the product's Shipping tag. Pickup shows the warehouse address and a Ready-by date.</td>
+<td>Disabled warehouses stay hidden. Check the postcode list really is the area you want
+offering pickup to.</td></tr>
+<tr><td><strong>Processing days</strong></td>
+<td>Per tag (optionally per carrier) warehouse delay added before transit. Drives the
+Delivery-by / Ready-by dates customers see.</td>
+<td>These are <em>added</em> days — set them to your real warehouse turnaround, or the dates
+you promise will be wrong.</td></tr>
+<tr><td><strong>Boxes</strong></td>
+<td>Box dimensions, max pounds and Active flag. Loose items pack into the smallest active box
+that fits; own-box items ship alone. The chosen box dimensions are rated and shown in the
+package summary.</td>
+<td>Inactive boxes are never used. Unreal box sizes produce unreal rates.</td></tr>
+<tr><td><strong>Test a quote</strong></td>
+<td>Rates a parcel or freight shipment exactly like checkout, showing label cost vs. what the
+customer pays (markup/handling applied).</td>
+<td>Use it after every settings change — see section 9.</td></tr>
+</table></div>
+<p><strong>Product-edit Shipper dropdown:</strong> on the product edit page, the Shipper dropdown
+offers Stock plus your vendor tags. Tags already on products and tags in the carrier rules appear
+automatically; values are saved to the product unchanged.</p>
+<p><strong>Store Pickup</strong> is built in (module settings) — $0 pickup at your store, no
+separate Store Pickup module needed. Set the Store Origin name/address, and optionally
+<strong>Store Pickup Postcodes</strong> (blank = your configured local pickup region, else all
+postcodes).</p>
+
+<h2 id="zxship-settings">5. Module settings reference</h2>
+<p>Settings live in <strong>Modules &gt; Shipping &gt; zenX Shipping</strong>. The groups below
+follow the order you will meet them; advanced/optional settings can stay at their defaults.</p>
+<div class="zx-tablewrap"><table>
+<tr><th>Group</th><th>Settings</th><th>What they do</th></tr>
+<tr><td>Connection</td><td>Enable zenX Shipping; Demo Mode; API Version; ShipStation v2 API Key;
+Classic API Key/Secret; Carriers; Carrier IDs (optional); ShipStation Warehouse ID (optional)</td>
+<td>Turns quoting on/off, picks v2 vs. classic, and holds your ShipStation credentials.
+Carrier IDs are normally auto-discovered — only pin them if discovery picks the wrong account.</td></tr>
+<tr><td>Services</td><td>Services Offered; Default Services; Also Offer UPS Ground Saver;
+Max Methods Shown</td>
+<td>Which carrier services may be sold at checkout, the fallback list for tags with no carrier
+rule, and how many methods show before “Show N more shipping options”.</td></tr>
+<tr><td>Store origin &amp; pickup</td><td>Store Origin name/address/city/state/postcode/phone;
+Store Pickup; Store Pickup Postcodes; Vendor Local Pickup; Vendor Pickup Addresses;
+Vendor Ship-From Origins</td>
+<td>Where Stock ships from, and the built-in $0 store/vendor pickup offers.</td></tr>
+<tr><td>Freight (LTL)</td><td>Freight (LTL) Quotes; Freight Provider Account ID (optional);
+Freight Markup Percent; Default Freight Class; Freight Liftgate Delivery;
+Freight Notify Before Delivery; Freight Delivery Location Choice;
+Show Terminal Pickup Address + Phone; Google Places API Key (optional)</td>
+<td>Turns freight quoting on, sets the default class when a product has none, and controls
+accessorials and the customer delivery-location dropdown.</td></tr>
+<tr><td>Freeze protection</td><td>Freight Freeze Protection; Season Start/End (MM-DD);
+Freeze Protection States</td>
+<td>See section 8. Season defaults to Oct&nbsp;1–Apr&nbsp;30; the state list is editable.</td></tr>
+<tr><td>Store rules</td><td>Flooring Carton Rule; Flooring/Molding Category IDs;
+Free Shipping Rule; Free Shipping Threshold; Free Shipping Max Longest Side;
+Markup Percent; Handling Fee; Molding Vendor Pickup Fee</td>
+<td>See section 7. Every rule can be turned off if it does not fit your store.</td></tr>
+<tr><td>Display &amp; packing</td><td>Show Delivery By Date + Processing Delay;
+Warehouse Processing Days (fallback) and overrides; Max Package Weight;
+Package Tare Weight; Delivery Confirmation</td>
+<td>How dates read at checkout, fallback processing days, and package weight limits/tare.</td></tr>
+<tr><td>Lookups &amp; tax</td><td>ZIP-to-City Lookup; Tax Class; Tax Basis; Shipping Zone;
+Debug Logging; Sort Order</td>
+<td>ZIP-to-City is disclosed in section 10. Debug Logging is for troubleshooting — turn it
+back off afterwards.</td></tr>
+</table></div>
+<div class="zx-callout zx-warn"><p><strong>Credentials:</strong> the v2 API key, classic secret and
+Google Places key are stored in the module settings. Removing the shipping module deletes its
+settings, credentials included (section 14). Never paste a key into a product description, a
+customer email, or a public forum post.</p></div>
+
+<h2 id="zxship-quoting">6. How quoting works</h2>
+<h3>Parcel</h3>
+<ul>
+<li>Rates come from the ShipStation API v2, carriers auto-discovered from your account, then
+filtered to the carriers/services your carrier rules allow for each item's Shipping tag, weight
+band and destination.</li>
+<li>Items are grouped by ship-from origin. Each origin leg is rated separately and the legs are
+summed, so a mixed cart (store stock + a vendor drop-ship) quotes as the shipments it really is.</li>
+<li>Loose items pack into the smallest active box that fits; own-box items ship alone.
+Classic mode is the exception: parcel only, store origin only.</li>
+</ul>
+<h3>Freight (LTL)</h3>
+<ul>
+<li>Freight quotes come from ShipStation v2 freight via your connected freight provider, as a
+pallet handling unit, using each product's freight class/NMFC (or the Default Freight Class).</li>
+<li>Customers pick a <strong>delivery location</strong>: Commercial Business, Commercial with
+Dock, Residential / Home (with optional Inside Delivery), Construction Site, or Terminal Pickup.
+The pick is remembered from cart estimator to checkout and re-rates the accessorials
+(liftgate/notify/residential/construction/hold-at-terminal) to match.</li>
+<li>Terminal Pickup shows the carrier terminal address + phone when a Google Places API Key is
+entered (section 10). The dropdown hides when pickup is the only option.</li>
+<li>Freight titles show pallet(s), not package count.</li>
+</ul>
+<h3>Pickup</h3>
+<ul>
+<li><strong>Store Pickup</strong> is $0 at your store address. <strong>Vendor pickup</strong> is
+$0 at the vendor warehouse when the customer postcode is in that warehouse's pickup region.</li>
+<li>Pickup can satisfy the flooring carton rule (section 7) even when shipped flooring cannot
+be quoted online.</li>
+</ul>
+<h3>What the customer sees</h3>
+<p>Method titles are <strong>short plain text</strong> — service, package/pallet summary, and a
+short date — because Zen Cart stores the chosen title with the order and shows it in emails and
+admin, where HTML would break. Examples of the shape:</p>
+<div class="zx-example">
+<p><code>Store Pickup | Ready by Dec 18</code></p>
+<p><code>Freight — Carrier Name Standard | 1 Pallet 48x40x60 | Commercial, no dock/forklift | Delivery by Dec 31 (incl. 2-day processing)</code></p>
+<p><code>FREE Shipping | This item ships free</code></p>
+</div>
+<ul>
+<li>The cheapest method shows first; the rest hide behind
+“Show N more shipping options” in the cart estimator and checkout.</li>
+<li>Delivery/Ready-by dates include your processing days plus transit. If the dates look wrong,
+check Processing days before blaming the carrier.</li>
+</ul>
+
+<h2 id="zxship-rules">7. Store rules (flooring, free shipping, fees)</h2>
+<p>These are optional module settings. Each can be turned off; none of them changes your
+ShipStation account.</p>
+<div class="zx-tablewrap"><table>
+<tr><th>Rule</th><th>Behaviour when on</th></tr>
+<tr><td><strong>Flooring carton rule</strong></td>
+<td>Flooring at or under the small-carton limit is <em>call for shipping</em> (not quoted
+online); over the limit it is freight-only. Moldings do not count as flooring cartons.
+Store/vendor pickup can still be offered. Flooring is found by the Flooring/Molding Category
+IDs settings, or categories named “Flooring”/“Moldings” when those are blank. Turn the rule
+off if you do not sell flooring by the carton.</td></tr>
+<tr><td><strong>Free shipping over a threshold</strong></td>
+<td>Eligible parcel items ship free once the eligible subtotal passes the threshold. The
+never-free product flag and the longest-side limit stop an item counting as eligible;
+flooring/moldings never count. There is no weight limit.</td></tr>
+<tr><td><strong>Always-free products</strong></td>
+<td>A product flagged <em>always free shipping</em> ships free at any price, with no threshold
+math: an always-free-only cart quotes $0 (“This item ships free”), and in a mixed cart those
+lines are excluded from weight, packages and the free-shipping threshold while the rest of the
+cart rates normally.</td></tr>
+<tr><td><strong>Never-free products</strong></td>
+<td>A product flagged <em>never free</em> is excluded from the free-shipping threshold rule.</td></tr>
+<tr><td><strong>Molding vendor pickup fee</strong></td>
+<td>Optional flat amount added once per shipment when UPS/FedEx must collect a molding shipment
+at the vendor warehouse (carrier on-call pickup charge, per stop). Parcel UPS/FedEx only — never
+pickup, free, USPS or freight. Set it to 0 to turn it off; set it to whatever your carrier
+actually charges you.</td></tr>
+<tr><td><strong>Markup / handling</strong></td>
+<td>Markup Percent and Handling Fee apply to parcel quotes; Freight Markup Percent applies to
+freight. The test-quote page shows label cost vs. customer price so you can see the effect.</td></tr>
+</table></div>
+<div class="zx-callout"><p><strong>Product flags matter.</strong> Always-free, never-free,
+own-box, dimensions, freight class/NMFC and Protect From Freezing are per-product fields.
+A wrong flag on one product produces a wrong quote for every cart containing it — check the
+product before changing global settings.</p></div>
+
+<h2 id="zxship-freeze">8. Freeze protection (freight)</h2>
+<p>Some freight (adhesives, caulk, sealants, sealers and similar liquids) must not freeze in
+transit. Carriers sell this as a winter accessorial — <em>Protect From Freezing</em> — and it is
+requested by the shipper; it does not switch on by temperature by itself.</p>
+<ol class="zx-steps">
+<li><strong>Flag the product.</strong> Mark freezable products with the
+<strong>Protect From Freezing</strong> product flag.</li>
+<li><strong>Check the settings.</strong> <strong>Freight Freeze Protection</strong> on/off,
+<strong>Season Start/End</strong> (defaults Oct&nbsp;1–Apr&nbsp;30, the usual carrier season),
+and <strong>Freeze Protection States</strong> — the destination states where flagged freight
+gets protection in season. Edit the list to match where you actually need it.</li>
+<li><strong>Quote.</strong> When a flagged product ships by freight, in season, to a listed
+state, the quote requests freeze protection from the carrier and the title says
+<code>incl. freeze protection</code>, so the customer sees why the rate is higher.</li>
+</ol>
+<ul>
+<li><strong>Freight only.</strong> Parcel shipments have no equivalent carrier service; winter
+parcel shipments of freezable goods remain your judgement call.</li>
+<li><strong>No silent unprotected fallback.</strong> If no carrier returns a freeze-protected
+rate, no freight rate is shown for that shipment rather than quietly selling an unprotected
+winter shipment. Pickup/call-for-quote paths still apply.</li>
+<li><strong>Quote and booking must match.</strong> When you book the freight, request the same
+freeze protection and mark the bill of lading accordingly, or the carrier can rebill or refuse
+the load. In extreme cold a carrier may refuse freezable freight altogether — holding the
+shipment can be the right answer.</li>
+<li>The test-quote page has a <strong>Protect from freezing</strong> checkbox so you can see
+the protected vs. unprotected rate on the same lane.</li>
+</ul>
+
+<h2 id="zxship-test">9. Test before enabling</h2>
+<p>Use Demo Mode (labelled sample rates, no API call) to learn the layout, then the
+<strong>Tools &gt; zenX Shipping</strong> test page with your real key. Test at least:</p>
+<div class="zx-tablewrap"><table>
+<tr><th>Test</th><th>What you are checking</th></tr>
+<tr><td>Light parcel</td><td>Cheapest service first, sensible price, correct origin.</td></tr>
+<tr><td>Heavier parcel</td><td>Weight-band carrier rules switch carriers as intended.</td></tr>
+<tr><td>Vendor-origin parcel</td><td>Rates from the vendor warehouse, not the store.</td></tr>
+<tr><td>Mixed cart</td><td>Each origin leg rated and summed; always-free lines excluded.</td></tr>
+<tr><td>Freight shipment</td><td>Pallet summary, delivery-location accessorials, class/NMFC.</td></tr>
+<tr><td>Freeze-protected freight</td><td>In-season cold-state quote says “incl. freeze protection”.</td></tr>
+<tr><td>Vendor pickup postcode</td><td>$0 pickup with the right warehouse address and Ready-by date.</td></tr>
+<tr><td>Store Pickup postcode</td><td>Short “Store Pickup | Ready by …” title at $0.</td></tr>
+<tr><td>Flooring cartons (if rule on)</td><td>Small flooring = call for shipping; larger = freight only; pickup still offered.</td></tr>
+</table></div>
+<div class="zx-callout zx-warn"><p>Then turn <strong>Demo Mode off</strong> and enable the module.
+<strong>Never leave Demo Mode on in a live store</strong> — customers would be quoted sample
+rates that no carrier will honour.</p></div>
+
+<h2 id="zxship-disclosure">10. US destinations &amp; outbound lookups</h2>
+<p>Quoting is for <strong>US destinations only</strong> (5-digit ZIP codes). Besides ShipStation
+(the plugin's purpose), two optional outbound lookups can happen, and neither reports store data
+to the plugin author:</p>
+<ol class="zx-steps">
+<li><strong>ZIP-to-city (api.zippopotam.us).</strong> When the cart estimator has a ZIP but no
+city, the ZIP is sent to <code>api.zippopotam.us</code> to resolve city/state so USPS/freight
+can quote. The <strong>ZIP-to-City Lookup</strong> setting (off by default on new installs; turn it on to enable) controls this;
+ZIP-only estimates may then return no USPS/freight rates. Demo Mode makes no such call.</li>
+<li><strong>Google Places (Terminal Pickup).</strong> Only when you enter a
+<strong>Google Places API Key</strong>, a carrier-terminal search near the customer ZIP is sent
+to Google Places to show the terminal address + phone. Blank key = no Google call and no
+terminal address shown.</li>
+</ol>
+<p>Method titles are plain text (section 6) and method ids contain no underscores, as stock
+Zen Cart checkout requires. The module code is <code>zenxshipping</code>.</p>
+
+<h2 id="zxship-vanilla">11. Vanilla stores, DB_PREFIX &amp; product columns</h2>
+<p>The installer creates the seven zenX tables with your store's <code>DB_PREFIX</code> and adds
+the optional per-product shipping columns when missing:</p>
+<ul>
+<li><code>products_length / products_width / products_height</code> (dimensions)</li>
+<li><code>product_ships_in_own_box</code>, <code>product_is_always_free_shipping</code></li>
+<li><code>Shipping</code> (the Shipper tag), <code>vendor</code>, <code>ships_from_vendor</code></li>
+<li><code>products_freightquote_class</code>, <code>products_freightquote_nmfc</code>,
+<code>products_pallet_qty</code>, <code>products_protect_from_freezing</code></li>
+<li>attribute length/width/height on <code>products_attributes</code></li>
+</ul>
+<p>Existing columns and data are never altered; safe defaults apply (store origin, no dimensions,
+free-shipping eligible, not freeze-flagged), and every read is guarded if a column is absent.
+A fresh store with no legacy shipping data starts empty and uses Default Services from the store
+origin.</p>
+
+<h2 id="zxship-trouble">12. Troubleshooting</h2>
+<div class="zx-tablewrap"><table>
+<tr><th>Symptom</th><th>Check first</th></tr>
+<tr><td>No rates at all</td><td>Module enabled? Demo Mode off? v2 key entered? Carriers connected
+in ShipStation? Services Offered ticked? Destination a US ZIP?</td></tr>
+<tr><td>Parcel quotes, freight does not</td><td>Freight (LTL) Quotes on, and a freight provider
+connected in ShipStation. Check the product/tag is allowed freight by its carrier rule and
+weight band.</td></tr>
+<tr><td>Freight disappears in winter</td><td>Freeze protection: flagged product + in season +
+listed state, but no carrier offered a protected rate. That is deliberate (section 8) — check
+the season dates and state list before assuming a bug.</td></tr>
+<tr><td>Wrong warehouse / wrong origin price</td><td>The product's Shipping tag and that tag's
+vendor ship-from origin. Stock items always rate from the store origin.</td></tr>
+<tr><td>Pickup not offered</td><td>Warehouse enabled, customer postcode inside its pickup region,
+and Store Pickup / Vendor Local Pickup settings on.</td></tr>
+<tr><td>Dates too optimistic/pessimistic</td><td>Processing days for that tag/carrier, then the
+fallback Warehouse Processing Days setting.</td></tr>
+<tr><td>A service you do not sell keeps showing</td><td>Untick it in Services Offered (and
+Default Services). Carrier rules can also exclude it per tag.</td></tr>
+<tr><td>Free shipping on something it should not cover</td><td>The product's always-free /
+never-free flags, its longest side vs. the limit, and whether it is flooring/molding.</td></tr>
+<tr><td>Sample-looking prices on the live store</td><td>Demo Mode is still on. Turn it off.</td></tr>
+</table></div>
+<p>Still stuck? Turn on <strong>Debug Logging</strong>, run one test quote, read the log, then
+turn debug back off. Logs can contain request details — do not post them publicly without
+checking for credentials first.</p>
+
+<h2 id="zxship-upgrade">13. Upgrade / reinstall</h2>
+<ol class="zx-steps">
+<li>Back up the store database and the plugin folder.</li>
+<li>Replace the plugin files / use Plugin Manager upgrade as prompted.</li>
+<li>Schema repair is idempotent and preserves configuration, zenX tables and product shipping
+data.</li>
+<li>Re-run the section 9 tests before relying on quotes again.</li>
+</ol>
+
+<h2 id="zxship-uninstall">14. Uninstall &amp; complete removal</h2>
+<ol class="zx-steps">
+<li><strong>Modules &gt; Shipping:</strong> remove <strong>zenX Shipping</strong>
+(deletes its settings, credentials included).</li>
+<li><strong>Modules &gt; Plugin Manager:</strong> uninstall <strong>zenX Shipping</strong>
+(removes the Tools page/profile registration, the installed-modules list entry, and any
+remaining <code>MODULE_SHIPPING_ZENXSHIPPING_*</code> configuration, including the
+Google Places key).</li>
+</ol>
+<p>Uninstall intentionally <strong>keeps</strong> the seven <code>zenx_shipping_*</code> tables
+(with your <code>DB_PREFIX</code>) and the product shipping columns/data, so an accidental
+uninstall does not destroy your setup and reinstalling reconnects to them. Settings and
+credentials must be re-entered after a reinstall.</p>
+<h3>Complete removal / purge (only if you truly want the data gone)</h3>
+<div class="zx-callout zx-warn"><p><strong>Back up first.</strong> The purge below permanently
+deletes zenX Shipping setup data. It does not delete Zen Cart orders, products or customers.</p></div>
+<p>After uninstalling, delete <code>zc_plugins/JnsShipStationRates/</code> and run the following,
+replacing <code>PREFIX_</code> with your Zen Cart <code>DB_PREFIX</code> (often blank — then
+remove <code>PREFIX_</code> entirely):</p>
+<pre><code>DROP TABLE IF EXISTS
+ PREFIX_zenx_shipping_methods, PREFIX_zenx_shipping_tag_methods,
+ PREFIX_zenx_shipping_regions, PREFIX_zenx_shipping_carrier_configs,
+ PREFIX_zenx_shipping_origins, PREFIX_zenx_shipping_processing,
+ PREFIX_zenx_shipping_boxes;
+DELETE FROM PREFIX_configuration
+ WHERE configuration_key LIKE 'MODULE_SHIPPING_ZENXSHIPPING_%'
+    OR configuration_key LIKE 'MODULE_SHIPPING_SHIPSTATION_RATES_%';
+DELETE FROM PREFIX_admin_pages_to_profiles
+ WHERE page_key = 'toolsJnsShipStationRates';</code></pre>
+<p>Optional product columns may be shared with other shipping tools; only drop one if you are
+sure nothing else uses it (never drop the standard Zen Cart
+<code>product_is_always_free_shipping</code> field as part of this purge):</p>
+<div class="zx-callout zx-warn"><p><strong>WARNING — never drop stock Zen Cart columns.</strong>
+<code>products_length</code>, <code>products_width</code>, <code>products_height</code>,
+<code>product_ships_in_own_box</code> and <code>product_is_always_free_shipping</code> are
+standard Zen Cart 2.x product fields that core reads and writes. They are not part of this
+purge; dropping them deletes every product's dimensions and breaks product saves in the admin.
+The purge below drops only columns this plugin added.</p></div>
+<pre><code>-- Optional, only when nothing else uses these columns:
+ALTER TABLE PREFIX_products
+ DROP COLUMN Shipping, DROP COLUMN vendor,
+ DROP COLUMN ships_from_vendor,
+ DROP COLUMN products_freightquote_class,
+ DROP COLUMN products_freightquote_nmfc,
+ DROP COLUMN products_pallet_qty,
+ DROP COLUMN products_protect_from_freezing;
+ALTER TABLE PREFIX_products_attributes
+ DROP COLUMN products_attributes_length,
+ DROP COLUMN products_attributes_width,
+ DROP COLUMN products_attributes_height;</code></pre>
+
+<p class="zx-top"><a href="#zxship-top">↑ Back to top</a></p>
+<div class="zx-footer">
+<p>zenX Shipping is free software under the GPL-2.0. ShipStation is a trademark of its owner;
+this plugin is not affiliated with or endorsed by ShipStation. Carrier names are trademarks of
+their owners. A quote is an estimate from your ShipStation account at quote time — final carrier
+charges can differ (for example after reweigh, address correction, or accessorials added at
+booking).</p>
+</div>
+</div>
+<!-- zenx-instructions:end -->
+</body>
+</html>
