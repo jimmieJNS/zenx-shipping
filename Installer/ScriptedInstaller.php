@@ -148,9 +148,8 @@ class ScriptedInstaller extends ScriptedInstallBase
             " (profile_id, page_key) VALUES (1, 'toolsJnsShipStationRates')");
     }
 
-    private function ensureSchema(): void
+    private function moduleInstance(): zenxshipping
     {
-        $this->adoptUnprefixedTables();
         $moduleFile = dirname(__DIR__) . '/catalog/includes/modules/shipping/zenxshipping.php';
         if (!class_exists('zenxshipping')) {
             if (!is_file($moduleFile)) {
@@ -158,26 +157,67 @@ class ScriptedInstaller extends ScriptedInstallBase
             }
             require_once $moduleFile;
         }
-        $module = new zenxshipping();
+        return new zenxshipping();
+    }
+
+    private function ensureSchema(): void
+    {
+        $this->adoptUnprefixedTables();
+        $module = $this->moduleInstance();
         $module->createZenxTables();
         $module->ensureShippingColumns();
+    }
+
+    /**
+     * Add any module settings this version introduces that an
+     * already-installed module does not have yet (e.g. the freeze
+     * protection settings and Molding Vendor Pickup Fee added after
+     * v1.0.0). zenxshipping::install() inserts only missing keys
+     * with their defaults and never overwrites an existing value,
+     * so merchant settings (credentials included) survive. Runs
+     * only when the module is actually installed; a store that has
+     * not installed it yet gets every setting from Modules >
+     * Shipping as usual.
+     */
+    private function ensureModuleSettings(): void
+    {
+        global $db;
+        $configTable = defined('TABLE_CONFIGURATION')
+            ? TABLE_CONFIGURATION
+            : $this->dbPrefix() . 'configuration';
+        $installed = $db->Execute(
+            "SELECT configuration_value FROM " . $configTable .
+            " WHERE configuration_key = 'MODULE_SHIPPING_INSTALLED' LIMIT 1"
+        );
+        if ($installed->EOF) {
+            return;
+        }
+        $list = array_filter(array_map('trim',
+            explode(';', (string)$installed->fields['configuration_value'])));
+        if (!in_array('zenxshipping.php', $list, true)) {
+            return;
+        }
+        $this->moduleInstance()->install();
     }
 
     protected function executeInstall()
     {
         $this->migrateLegacyModuleIdentity();
         $this->ensureSchema();
+        $this->ensureModuleSettings();
         $this->registerAdminPage();
         parent::executeInstall();
     }
 
     protected function executeUpgrade($oldVersion)
     {
-        // Idempotent: repairs partial schemas / page registration
-        // and renames the legacy module identity, preserving every
-        // merchant configuration value and all shipping data.
+        // Idempotent: repairs partial schemas / page registration,
+        // renames the legacy module identity and adds any module
+        // settings new in this version, preserving every merchant
+        // configuration value and all shipping data.
         $this->migrateLegacyModuleIdentity();
         $this->ensureSchema();
+        $this->ensureModuleSettings();
         $this->registerAdminPage();
         parent::executeUpgrade($oldVersion);
     }

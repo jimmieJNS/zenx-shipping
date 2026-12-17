@@ -3147,7 +3147,7 @@ class zenxshipping extends base
         // (per stop, not per package). Added once per shipment
         // group to UPS/FedEx parcel quotes only — never to
         // pickup, free, USPS or freight methods.
-        $moldingPickupFee = max(0.0, (float)$this->cfg('MOLDING_VENDOR_PICKUP_FEE', '9.65'));
+        $moldingPickupFee = max(0.0, (float)$this->cfg('MOLDING_VENDOR_PICKUP_FEE', '0'));
         $applyMarkup = function (array $g, float $cost, array $rate = []) use ($markup, $freightMarkup, $handling, $moldingPickupFee): float {
             if ($cost <= 0) {
                 return 0.0;
@@ -4056,8 +4056,8 @@ class zenxshipping extends base
             ['MARKUP_PERCENT', 'Markup Percent', '0',
                 'Percent added to ShipStation label/freight cost. 0 = customer pays your cost.', ''],
             ['HANDLING_FEE', 'Handling Fee', '0', 'Flat amount added per shipment group.', ''],
-            ['MOLDING_VENDOR_PICKUP_FEE', 'Molding Vendor Pickup Fee', '9.65',
-                'Flat amount added once per shipment when UPS/FedEx must collect a molding shipment at the vendor warehouse (carrier on-call pickup charge, per stop). UPS/FedEx parcel quotes only; never pickup/free/USPS/freight. 0 = off. Default is the UPS future-day on-call pickup fee.', ''],
+            ['MOLDING_VENDOR_PICKUP_FEE', 'Molding Vendor Pickup Fee', '0',
+                'Flat amount added once per shipment when UPS/FedEx must collect a molding shipment at the vendor warehouse (carrier on-call pickup charge, per stop). UPS/FedEx parcel quotes only; never pickup/free/USPS/freight. 0 = off (default). For reference, the UPS future-day on-call pickup fee has been 9.65.', ''],
             ['SHOW_DELIVERY_DATE', 'Show Delivery By Date + Processing Delay', 'True',
                 'Show (Delivery By: Weekday, Month D, YYYY) with a red "* Includes N-day warehouse processing delay" line, instead of "est. X days".',
                 "zen_cfg_select_option(array('True', 'False'), "],
