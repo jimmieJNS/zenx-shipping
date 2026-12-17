@@ -1251,7 +1251,7 @@ class zenxshipping extends base
      * the freightquote_* parameters never reach $_REQUEST (the
      * picker then appears stuck on Residential).
      */
-    public function freightLocationPickerHtml(array $dest, ?array $terminal = null): string
+    public function freightLocationPickerHtml(array $dest, ?array $terminal = null, array $freightMethodIds = []): string
     {
         if (!$this->cfgBool('FREIGHT_LOCATION_CHOICE', true)) {
             return '';
@@ -1269,7 +1269,20 @@ class zenxshipping extends base
             return html_entity_decode((string)$link, ENT_QUOTES, 'UTF-8');
         };
         $esc = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
-        $html = '<div class="jns-freight-location" style="margin:12px 0 10px 0; text-align:left; clear:both;'
+        // The picker only matters when a freight method is selected.
+        // On checkout pages it starts hidden unless the session's
+        // chosen method is one of this quote's freight methods; the
+        // sync script below shows/hides it as the selection changes
+        // (and after AJAX shipping-section refreshes). The cart
+        // estimator has no shipping radios, so it always shows there.
+        $freightIds = array_values(array_filter(array_map('strval', $freightMethodIds)));
+        $sessionMethod = (string)($_SESSION['shipping']['id'] ?? '');
+        $startHidden = str_contains($page, 'checkout')
+            && !in_array($sessionMethod, $freightIds, true);
+        $html = '<div class="jns-freight-location" data-zenx-freight-picker="1"'
+            . ' data-freight-methods="' . $esc(implode(',', $freightIds)) . '"'
+            . ($startHidden ? ' hidden' : '')
+            . ' style="margin:12px 0 10px 0; text-align:left; clear:both;'
             . ' max-width:560px; background:linear-gradient(180deg,#ffffff,#f7f3ec);'
             . ' border:1px solid var(--jns-border,#e3ddd2); border-left:4px solid var(--jns-accent,#e8871e);'
             . ' border-radius:.75rem; padding:12px 14px; box-sizing:border-box;">'
@@ -1338,29 +1351,41 @@ class zenxshipping extends base
                 . '</span></span></label>';
         }
         $html .= '</div>';
-        // Hide the dropdown when the selected shipping method is a
-        // pickup (vendor warehouse / store pickup): delivery
-        // location only matters for a freight shipment. It comes
-        // back as soon as a freight (or any non-pickup) method is
-        // selected. Combined methods that mix a pickup leg with a
-        // freight leg keep it (their label mentions Freight).
-        // No radios in the cart estimator = always shown there.
+        // Show the dropdown only while a freight method is the
+        // selected shipping method: Store Pickup (or parcel, or
+        // nothing) selected = hidden, freight selected = shown, and
+        // its controls still re-quote on change. The template
+        // renders this picker BEFORE the shipping radios and
+        // one-page checkouts swap the shipping section via AJAX
+        // (scripts inside swapped fragments never run), so sync is
+        // deferred to DOMContentLoaded, bound by delegation on the
+        // document, and re-run by a MutationObserver after fragment
+        // swaps. No shipping radios (cart estimator) = always shown.
         $html .= '<script>(function(){'
-            . 'var box=document.currentScript.previousElementSibling;'
-            . 'if(!box||!box.classList.contains("jns-freight-location"))return;'
             . 'function sync(){'
-            . 'var sel=document.querySelector(\'input[name="shipping"]:checked\');'
-            . 'var hide=false;'
+            . 'document.querySelectorAll("[data-zenx-freight-picker]").forEach(function(box){'
+            . 'var radios=document.querySelectorAll(\'input[type="radio"][name="shipping"]\');'
+            . 'if(!radios.length){box.hidden=false;box.style.display="";return;}'
+            . 'var sel=document.querySelector(\'input[type="radio"][name="shipping"]:checked\');'
+            . 'var list=(box.getAttribute("data-freight-methods")||"").split(",").filter(Boolean);'
+            . 'var show=false;'
             . 'if(sel){'
-            . 'var lab=sel.id?document.querySelector(\'label[for="\'+sel.id+\'"]\'):null;'
+            . 'if(list.length){show=list.indexOf(sel.value)!==-1;}'
+            . 'else{var lab=sel.id?document.querySelector(\'label[for="\'+sel.id+\'"]\'):null;'
             . 'var t=lab?lab.textContent:"";'
-            . 'hide=/pickup/i.test(sel.value||"")||(/pickup/i.test(t)&&!/freight/i.test(t));'
+            . 'show=!/pickup/i.test(sel.value||"")||/freight/i.test(t);}'
             . '}'
-            . 'box.style.display=hide?"none":"";'
-            . '}'
-            . 'document.querySelectorAll(\'input[name="shipping"]\').forEach(function(r){'
-            . 'r.addEventListener("change",sync);});'
-            . 'sync();'
+            . 'box.hidden=!show;box.style.display=show?"":"none";'
+            . '});}'
+            . 'if(window.__zenxFreightPickerSync){window.__zenxFreightPickerSync();return;}'
+            . 'window.__zenxFreightPickerSync=sync;'
+            . 'document.addEventListener("change",function(e){'
+            . 'if(e.target&&e.target.name==="shipping")sync();});'
+            . 'if(document.readyState==="loading"){'
+            . 'document.addEventListener("DOMContentLoaded",sync);}else{sync();}'
+            . 'var t;new MutationObserver(function(){clearTimeout(t);'
+            . 't=setTimeout(sync,50);})'
+            . '.observe(document.documentElement,{childList:true,subtree:true});'
             . '})();</script>';
         return $html;
     }
@@ -3143,6 +3168,10 @@ class zenxshipping extends base
         // freight method is actually offered — hide it when every
         // quoted method is a warehouse pickup.
         $hasFreightMethod = false;
+        // Radio values (module_method) of the freight methods in
+        // this quote, so the picker can show only while one of
+        // them is selected.
+        $freightMethodIds = [];
         // Cheapest freight carrier's terminal, shown inside the
         // delivery-location box under the dropdown (Terminal Pickup).
         $pickerTerminal = null;
@@ -3168,6 +3197,7 @@ class zenxshipping extends base
             foreach ($shownRates as $code => $rate) {
                 if ($g['type'] === 'freight' && empty($rate['pickup'])) {
                     $hasFreightMethod = true;
+                    $freightMethodIds[] = 'zenxshipping_' . self::methodId((string)$code);
                 }
                 $name = $rate['name'];
                 if (empty($rate['pickup']) && $g['origin']['postcode'] !== $this->cfg('ORIGIN_POSTCODE')) {
@@ -3310,8 +3340,14 @@ class zenxshipping extends base
                 'cost' => $combos['cheapest']['total'],
             ];
             $hasFreightMethod = !empty($combos['cheapest']['freight']);
+            if (!empty($combos['cheapest']['freight'])) {
+                $freightMethodIds[] = 'zenxshipping_' . self::methodId('combined_cheapest');
+            }
             if (abs($combos['ground']['total'] - $combos['cheapest']['total']) > 0.005) {
                 $hasFreightMethod = $hasFreightMethod || !empty($combos['ground']['freight']);
+                if (!empty($combos['ground']['freight'])) {
+                    $freightMethodIds[] = 'zenxshipping_' . self::methodId('combined_ground');
+                }
                 $this->quotes['methods'][] = [
                     'id' => self::methodId('combined_ground'),
                     'title' => $combos['ground']['title_override']
@@ -3356,7 +3392,7 @@ class zenxshipping extends base
             // rendered by the estimator + checkout templates. Hidden
             // entirely when pickup is the only option offered, and
             // hidden in checkout while a pickup method is selected.
-            $picker = $this->freightLocationPickerHtml($dest, $pickerTerminal);
+            $picker = $this->freightLocationPickerHtml($dest, $pickerTerminal, $freightMethodIds);
             if ($picker !== '') {
                 $this->quotes['html_input'] = $picker;
             }
