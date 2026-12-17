@@ -1,6 +1,6 @@
 # zenX Shipping
 
-**Version:** v1.0.4. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
+**Version:** v1.0.5. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
 **Support thread:** https://www.zen-cart.com/threads/207562
 **Source:** https://github.com/jimmieJNS/zenx-shipping
 
@@ -48,7 +48,12 @@ GPL-2.0. ShipStation is a trademark of its owner; not affiliated.
 - **Freight delivery-location choice:** Commercial / Residential /
   Construction / Terminal Pickup dropdown (+ Inside Delivery),
   remembered cart → checkout; vendor pickup shows warehouse
-  address + Ready-for-Pickup-By processing date.
+  address + Ready-for-Pickup-By processing date. The package
+  renders the dropdown itself (footer observer + popup-estimator
+  template override), so it shows on stock Zen Cart and
+  ZCA Bootstrap templates with no template edits; templates that
+  already print the quote's `html_input` are detected and never
+  get a second copy.
 
 ## zenX-owned shipping data (independence)
 
@@ -73,8 +78,8 @@ installs without existing data start empty and use Default Services.
 
 1. Back up the store database first.
 2. Upload the plugin folder so it sits at
-   `zc_plugins/JnsShipStationRates/v1.0.4/` in your Zen Cart root
-   (the zip already contains that `JnsShipStationRates/v1.0.4/`
+   `zc_plugins/JnsShipStationRates/v1.0.5/` in your Zen Cart root
+   (the zip already contains that `JnsShipStationRates/v1.0.5/`
    layout — unzip it into `zc_plugins/`), then install the plugin
    (Admin > Modules > Plugin Manager). The
    installer registers **Tools > zenX Shipping**, creates the seven

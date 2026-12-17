@@ -3395,6 +3395,13 @@ class zenxshipping extends base
             $picker = $this->freightLocationPickerHtml($dest, $pickerTerminal, $freightMethodIds);
             if ($picker !== '') {
                 $this->quotes['html_input'] = $picker;
+                // Core checkout/estimator templates (and ZCA
+                // Bootstrap) never print html_input, so also stash
+                // the picker for the package's own renderer: the
+                // NOTIFY_FOOTER_END observer and the popup-estimator
+                // template override inject it when the active
+                // template did not already render it.
+                $GLOBALS['zenx_freight_picker_html'] = $picker;
             }
         }
         if (isset($this->tax_class) && $this->tax_class > 0) {

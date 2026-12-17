@@ -1,6 +1,6 @@
 # zenX Shipping — instructions
 
-**Version:** v1.0.4. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
+**Version:** v1.0.5. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
 **Support thread:** https://www.zen-cart.com/threads/207562
 **Source:** https://github.com/jimmieJNS/zenx-shipping
 
@@ -15,7 +15,7 @@
 ## Install
 
 1. Upload the plugin folder so it sits at
-   `zc_plugins/JnsShipStationRates/v1.0.4/` in your Zen Cart root
+   `zc_plugins/JnsShipStationRates/v1.0.5/` in your Zen Cart root
    (the zip already contains that layout — unzip it into
    `zc_plugins/`), then install the plugin
    (Admin > Modules > Plugin Manager). The
