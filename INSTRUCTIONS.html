@@ -48,7 +48,7 @@
 </style>
 <div class="zxship-doc" id="zxship-top">
 <h1>zenX Shipping — Instructions</h1>
-<p><strong>Version:</strong> v1.0.1. <strong>Requires:</strong> Zen Cart 2.2.0-2.2.2 and PHP 8.0 or newer.
+<p><strong>Version:</strong> v1.0.2. <strong>Requires:</strong> Zen Cart 2.2.0-2.2.2 and PHP 8.0 or newer.
 <strong>Support thread:</strong> <a href="https://www.zen-cart.com/threads/207562">https://www.zen-cart.com/threads/207562</a>.
 <strong>Source:</strong> <a href="https://github.com/jimmieJNS/zenx-shipping">https://github.com/jimmieJNS/zenx-shipping</a>.</p>
 <p class="zx-sub">Parcel and freight (LTL) shipping quotes at Zen Cart checkout, through your own ShipStation account.</p>
@@ -86,7 +86,7 @@ Labels and freight are bought/booked in ShipStation (or a separate labels tool).
 <h2 id="zxship-install">1. Install</h2>
 <ol class="zx-steps">
 <li><strong>Back up the store database first.</strong></li>
-<li>Upload the plugin folder so it sits at <code>zc_plugins/JnsShipStationRates/v1.0.1/</code>
+<li>Upload the plugin folder so it sits at <code>zc_plugins/JnsShipStationRates/v1.0.2/</code>
 in your Zen Cart root (the zip already contains that layout — unzip it into <code>zc_plugins/</code>),
 then install the plugin in <strong>Admin &gt; Modules &gt; Plugin Manager</strong>.
 The installer creates the zenX Shipping tables (with your <code>DB_PREFIX</code>), adds the optional
@@ -397,8 +397,8 @@ the optional per-product shipping columns when missing:</p>
 <li><code>products_length / products_width / products_height</code> (dimensions)</li>
 <li><code>product_ships_in_own_box</code>, <code>product_is_always_free_shipping</code></li>
 <li><code>Shipping</code> (the Shipper tag), <code>vendor</code>, <code>ships_from_vendor</code></li>
-<li><code>products_freightquote_class</code>, <code>products_freightquote_nmfc</code>,
-<code>products_pallet_qty</code>, <code>products_protect_from_freezing</code></li>
+<li><code>zenx_freight_class</code>, <code>zenx_freight_nmfc</code>,
+<code>products_pallet_qty</code>, <code>zenx_protect_from_freezing</code></li>
 <li>attribute length/width/height on <code>products_attributes</code></li>
 </ul>
 <p>Existing columns and data are never altered; safe defaults apply (store origin, no dimensions,
@@ -484,10 +484,10 @@ The purge below drops only columns this plugin added.</p></div>
 ALTER TABLE PREFIX_products
  DROP COLUMN Shipping, DROP COLUMN vendor,
  DROP COLUMN ships_from_vendor,
- DROP COLUMN products_freightquote_class,
- DROP COLUMN products_freightquote_nmfc,
+ DROP COLUMN zenx_freight_class,
+ DROP COLUMN zenx_freight_nmfc,
  DROP COLUMN products_pallet_qty,
- DROP COLUMN products_protect_from_freezing;
+ DROP COLUMN zenx_protect_from_freezing;
 ALTER TABLE PREFIX_products_attributes
  DROP COLUMN products_attributes_length,
  DROP COLUMN products_attributes_width,

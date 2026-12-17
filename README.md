@@ -1,6 +1,6 @@
 # zenX Shipping
 
-**Version:** v1.0.1. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
+**Version:** v1.0.2. **Requires:** Zen Cart 2.2.0–2.2.2 and PHP 8.0 or newer.
 **Support thread:** https://www.zen-cart.com/threads/207562
 **Source:** https://github.com/jimmieJNS/zenx-shipping
 
@@ -73,8 +73,8 @@ installs without existing data start empty and use Default Services.
 
 1. Back up the store database first.
 2. Upload the plugin folder so it sits at
-   `zc_plugins/JnsShipStationRates/v1.0.1/` in your Zen Cart root
-   (the zip already contains that `JnsShipStationRates/v1.0.1/`
+   `zc_plugins/JnsShipStationRates/v1.0.2/` in your Zen Cart root
+   (the zip already contains that `JnsShipStationRates/v1.0.2/`
    layout — unzip it into `zc_plugins/`), then install the plugin
    (Admin > Modules > Plugin Manager). The
    installer registers **Tools > zenX Shipping**, creates the seven
@@ -100,17 +100,28 @@ installs without existing data start empty and use Default Services.
 `products_length`, `products_width`, `products_height`,
 `product_ships_in_own_box`, `product_is_always_free_shipping`,
 `Shipping` (the Shipper tag), `vendor`, `ships_from_vendor`,
-`products_freightquote_class`, `products_freightquote_nmfc` and
-`products_pallet_qty` on `products`, plus
+`products_pallet_qty` and the zenX-owned freight fields
+`zenx_freight_enable`, `zenx_freight_class`, `zenx_freight_length`,
+`zenx_freight_width`, `zenx_freight_height`, `zenx_freight_nmfc`,
+`zenx_freight_hzmt`, `zenx_freight_package_type`,
+`zenx_freight_commodity_type`, `zenx_freight_content_type` and
+`zenx_protect_from_freezing` on `products`, plus
 `products_attributes_length/width/height` on `products_attributes`.
 Note: `products_length/width/height`, `product_ships_in_own_box`
 and `product_is_always_free_shipping` are stock Zen Cart 2.x
 columns (already present on 2.2; the installer only adds them if a
 store is somehow missing them) — never drop them. The columns this
 plugin itself adds are `Shipping`, `vendor`, `ships_from_vendor`,
-`products_freightquote_class`, `products_freightquote_nmfc`,
-`products_pallet_qty`, `products_protect_from_freezing` and the
-three attribute dimension columns.
+`products_pallet_qty`, the `zenx_freight_*` fields,
+`zenx_protect_from_freezing` and the three attribute dimension
+columns. The installer creates the zenX freight fields itself, so a
+shop without FreightQuote gets every field from zenX alone, and a
+shop running both plugins keeps separate values. On upgrade, values
+already stored in the legacy FreightQuote columns
+(`products_freightquote_*`, `products_protect_from_freezing`) are
+copied into the zenX fields; the legacy columns are left untouched
+(FreightQuote may own them) and are read only as a fallback when a
+zenX field is empty. Writes go to the zenX fields only.
 Defaults are safe (no dimensions, store origin, free-shipping
 eligible, no freight class/NMFC/pallet quantity), and every read is
 guarded, so quoting also works if a column is later removed. The
@@ -201,10 +212,14 @@ uses it:
 ALTER TABLE PREFIX_products
  DROP COLUMN Shipping, DROP COLUMN vendor,
  DROP COLUMN ships_from_vendor,
- DROP COLUMN products_freightquote_class,
- DROP COLUMN products_freightquote_nmfc,
  DROP COLUMN products_pallet_qty,
- DROP COLUMN products_protect_from_freezing;
+ DROP COLUMN zenx_freight_enable, DROP COLUMN zenx_freight_class,
+ DROP COLUMN zenx_freight_length, DROP COLUMN zenx_freight_width,
+ DROP COLUMN zenx_freight_height, DROP COLUMN zenx_freight_nmfc,
+ DROP COLUMN zenx_freight_hzmt, DROP COLUMN zenx_freight_package_type,
+ DROP COLUMN zenx_freight_commodity_type,
+ DROP COLUMN zenx_freight_content_type,
+ DROP COLUMN zenx_protect_from_freezing;
 ALTER TABLE PREFIX_products_attributes
  DROP COLUMN products_attributes_length,
  DROP COLUMN products_attributes_width,

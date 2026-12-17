@@ -308,9 +308,27 @@ class zenxshipping extends base
             'Shipping' => ["''", "varchar(191) NOT NULL DEFAULT ''"],
             'vendor' => ["''", "varchar(191) NOT NULL DEFAULT ''"],
             'ships_from_vendor' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
+            'products_pallet_qty' => ['0', "decimal(10,2) NOT NULL DEFAULT 0"],
+            // zenX-owned freight fields (v1.0.2): created by this
+            // plugin's installer on fresh installs and upgrades, so a
+            // shop without FreightQuote still gets every field, and a
+            // shop running both plugins keeps separate values.
+            'zenx_freight_enable' => ["'0'", "char(1) NOT NULL DEFAULT '0'"],
+            'zenx_freight_class' => ["''", "varchar(10) NOT NULL DEFAULT ''"],
+            'zenx_freight_length' => ['48', "int NOT NULL DEFAULT 48"],
+            'zenx_freight_width' => ['40', "int NOT NULL DEFAULT 40"],
+            'zenx_freight_height' => ['48', "int NOT NULL DEFAULT 48"],
+            'zenx_freight_nmfc' => ["''", "varchar(32) NOT NULL DEFAULT ''"],
+            'zenx_freight_hzmt' => ["'false'", "varchar(5) NOT NULL DEFAULT 'false'"],
+            'zenx_freight_package_type' => ["'PLT'", "varchar(32) NOT NULL DEFAULT 'PLT'"],
+            'zenx_freight_commodity_type' => ["'GeneralMerchandise'", "varchar(32) NOT NULL DEFAULT 'GeneralMerchandise'"],
+            'zenx_freight_content_type' => ["'NewCommercialGoods'", "varchar(32) NOT NULL DEFAULT 'NewCommercialGoods'"],
+            'zenx_protect_from_freezing' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
+            // Legacy FreightQuote-owned columns: read-only fallback
+            // when the zenX field is empty. Never written, never
+            // created, never dropped by this plugin.
             'products_freightquote_class' => ["''", "varchar(10) NOT NULL DEFAULT ''"],
             'products_freightquote_nmfc' => ["''", "varchar(32) NOT NULL DEFAULT ''"],
-            'products_pallet_qty' => ['0', "decimal(10,2) NOT NULL DEFAULT 0"],
             'products_protect_from_freezing' => ['0', "tinyint(1) NOT NULL DEFAULT 0"],
         ];
     }
@@ -346,17 +364,68 @@ class zenxshipping extends base
      * missing (installer / module install only, never at quote
      * time). Existing columns and data are left untouched.
      */
+    /**
+     * zenX freight field => [legacy FreightQuote column, SQL default
+     * literal]. The installer creates every zenX column itself (fresh
+     * install or upgrade), then copies existing FreightQuote values
+     * over so merchants do not re-enter freight data. Legacy columns
+     * are left untouched: FreightQuote may own them.
+     */
+    private function zenxFreightColumnMap(): array
+    {
+        return [
+            'zenx_freight_enable' => ['products_freightquote_enable', "'0'"],
+            'zenx_freight_class' => ['products_freightquote_class', "''"],
+            'zenx_freight_length' => ['products_freightquote_length', '48'],
+            'zenx_freight_width' => ['products_freightquote_width', '40'],
+            'zenx_freight_height' => ['products_freightquote_height', '48'],
+            'zenx_freight_nmfc' => ['products_freightquote_nmfc', "''"],
+            'zenx_freight_hzmt' => ['products_freightquote_hzmt', "'false'"],
+            'zenx_freight_package_type' => ['products_freightquote_package_type', "'PLT'"],
+            'zenx_freight_commodity_type' => ['products_freightquote_commodity_type', "'GeneralMerchandise'"],
+            'zenx_freight_content_type' => ['products_freightquote_content_type', "'NewCommercialGoods'"],
+            'zenx_protect_from_freezing' => ['products_protect_from_freezing', '0'],
+        ];
+    }
+
     public function ensureShippingColumns(): void
     {
         global $db;
+        $legacyReadOnly = ['products_freightquote_class',
+            'products_freightquote_nmfc', 'products_protect_from_freezing'];
+        $newlyAdded = [];
         foreach ([TABLE_PRODUCTS => $this->optionalProductColumns(),
                   TABLE_PRODUCTS_ATTRIBUTES => $this->optionalAttributeColumns()] as $table => $columns) {
             foreach ($columns as $column => [, $definition]) {
+                if (in_array($column, $legacyReadOnly, true)) {
+                    continue; // FreightQuote's columns: never create
+                }
                 if (!$this->columnExists($table, $column)) {
                     $db->Execute("ALTER TABLE " . $table .
                         " ADD COLUMN " . $column . " " . $definition);
                     $this->_columnCache[$table . '.' . $column] = true;
+                    $newlyAdded[] = $column;
                 }
+            }
+        }
+        // Copy legacy FreightQuote values into the zenX fields.
+        // A just-created column takes the legacy value for every row
+        // (exact copy). An existing column is only filled where it
+        // still holds its default and the legacy value differs, so
+        // zenX values a merchant already set are never overwritten.
+        foreach ($this->zenxFreightColumnMap() as $zenx => [$legacy, $default]) {
+            if (!$this->columnExists(TABLE_PRODUCTS, $legacy)
+                || !$this->columnExists(TABLE_PRODUCTS, $zenx)) {
+                continue;
+            }
+            if (in_array($zenx, $newlyAdded, true)) {
+                $db->Execute("UPDATE " . TABLE_PRODUCTS . " SET " . $zenx .
+                    " = " . $legacy . " WHERE " . $legacy . " IS NOT NULL");
+            } else {
+                $db->Execute("UPDATE " . TABLE_PRODUCTS . " SET " . $zenx .
+                    " = " . $legacy . " WHERE " . $zenx . " = " . $default .
+                    " AND " . $legacy . " IS NOT NULL AND " . $legacy .
+                    " <> " . $default);
             }
         }
     }
@@ -1581,16 +1650,25 @@ class zenxshipping extends base
             $g['vendor_origin'] = $g['vendor_origin']
                 || (int)($f['ships_from_vendor'] ?? 0) === 1
                 || (string)($origin['postcode'] ?? '') !== (string)$this->cfg('ORIGIN_POSTCODE');
-            if ((string)($f['products_freightquote_class'] ?? '') !== '') {
+            // zenX freight fields first; legacy FreightQuote columns
+            // are a read-only fallback when the zenX field is empty.
+            $zenxClass = trim((string)($f['zenx_freight_class'] ?? ''));
+            if ($zenxClass !== '') {
+                $g['freight_class'] = $zenxClass;
+            } elseif ((string)($f['products_freightquote_class'] ?? '') !== '') {
                 $g['freight_class'] = (string)$f['products_freightquote_class'];
             }
-            if ((string)($f['products_freightquote_nmfc'] ?? '') !== '') {
+            $zenxNmfc = trim((string)($f['zenx_freight_nmfc'] ?? ''));
+            if ($zenxNmfc !== '') {
+                $g['nmfc'] = $zenxNmfc;
+            } elseif ((string)($f['products_freightquote_nmfc'] ?? '') !== '') {
                 $g['nmfc'] = (string)$f['products_freightquote_nmfc'];
             }
             if ((float)($f['products_pallet_qty'] ?? 0) > 0) {
                 $g['pallet_qty'] = (float)$f['products_pallet_qty'];
             }
             $g['protect_from_freezing'] = $g['protect_from_freezing']
+                || (int)($f['zenx_protect_from_freezing'] ?? 0) === 1
                 || (int)($f['products_protect_from_freezing'] ?? 0) === 1;
             // Free-shipping eligibility: flag 3 = never free; flooring never free.
             $freeFlag = (int)($f['product_is_always_free_shipping'] ?? 0);
